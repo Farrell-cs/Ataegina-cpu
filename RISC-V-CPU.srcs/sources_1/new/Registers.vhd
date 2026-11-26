@@ -27,10 +27,13 @@ architecture Behavioral of Registers is
     signal reg_file : reg_array := (others => (others => '0'));
 begin
 
+    -- Write-through bypass (WB -> ID) for 5-stage pipeline
     read_data_1 <= (others => '0') when (read_reg_1 = "00000") else
+                   write_data when (reg_write = '1' and write_reg = read_reg_1) else
                    reg_file(to_integer(unsigned(read_reg_1)));
 
     read_data_2 <= (others => '0') when (read_reg_2 = "00000") else
+                   write_data when (reg_write = '1' and write_reg = read_reg_2) else
                    reg_file(to_integer(unsigned(read_reg_2)));
 
     process(clk)

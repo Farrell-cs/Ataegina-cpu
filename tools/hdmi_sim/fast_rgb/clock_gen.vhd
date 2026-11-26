@@ -2,7 +2,7 @@ library ieee;
 use ieee.std_logic_1164.all;
 
 -- Simulation-only clock_gen for --fast-rgb: skips 368.75 MHz SerialClk (clk0_o)
--- while keeping exact PixelClk (73.75 MHz) and CPU clock (36.875 MHz).
+-- while keeping exact PixelClk (73.75 MHz) and CPU clock (73.75 MHz).
 entity clock_gen is
     generic (
         CLKIN_PERIOD : real    := 8.000;
@@ -10,7 +10,7 @@ entity clock_gen is
         CLK_DIVIDE   : integer := 5;
         CLKOUT0_DIV  : integer := 4;
         CLKOUT1_DIV  : integer := 20;
-        CLKOUT2_DIV  : integer := 40
+        CLKOUT2_DIV  : integer := 20
     );
     port(
         clk_i    : in  std_logic;

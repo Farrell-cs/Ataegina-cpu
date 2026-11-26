@@ -11,6 +11,8 @@ architecture sim of tb_AXI4_Master is
 
     signal clk           : std_logic := '0';
     signal rst           : std_logic := '1';
+    signal ifetch_advance: std_logic := '1';
+    signal dmem_advance  : std_logic := '1';
     signal ifetch_req    : std_logic := '0';
     signal ifetch_addr   : std_logic_vector(31 downto 0) := (others => '0');
     signal ifetch_data   : std_logic_vector(31 downto 0);
@@ -48,18 +50,24 @@ architecture sim of tb_AXI4_Master is
     signal rvalid        : std_logic := '0';
     signal rready        : std_logic;
 
-    -- Simple 16-word AXI slave memory model
-    type mem_t is array (0 to 15) of std_logic_vector(31 downto 0);
-    signal slave_mem : mem_t := (others => (others => '0'));
+    -- 32-word AXI slave memory model:
+    --   bank 0 (indices 0..15)  = 0x1000_0000 .. 0x1000_003C (tag 0)
+    --   bank 1 (indices 16..31) = 0x1000_4000 .. 0x1000_403C (tag 1, aliases same cache index!)
+    type mem_t is array (0 to 31) of std_logic_vector(31 downto 0);
+    signal slave_mem    : mem_t := (others => (others => '0'));
+    signal axi_ar_count : integer := 0;
+    signal axi_aw_count : integer := 0;
 begin
 
     clk <= not clk after CLK_PERIOD / 2;
 
     uut: entity work.AXI4_Master
         port map(
-            clk           => clk,
-            rst           => rst,
-            ifetch_req    => ifetch_req,
+            clk            => clk,
+            rst            => rst,
+            ifetch_advance => ifetch_advance,
+            dmem_advance   => dmem_advance,
+            ifetch_req     => ifetch_req,
             ifetch_addr   => ifetch_addr,
             ifetch_data   => ifetch_data,
             dmem_req      => dmem_req,
@@ -118,18 +126,25 @@ begin
             if arvalid = '1' then
                 wait until rising_edge(clk);
                 arready <= '1';
-                idx := to_integer(unsigned(araddr(5 downto 2)));
+                axi_ar_count <= axi_ar_count + 1;
+                idx := (to_integer(unsigned(araddr(14 downto 14))) * 16) + to_integer(unsigned(araddr(5 downto 2)));
                 wait until rising_edge(clk);
                 arready <= '0';
-                wait until rising_edge(clk);
-                rdata  <= slave_mem(idx);
-                rvalid <= '1';
-                rlast  <= '1';
-                loop
+                for beat in 0 to to_integer(unsigned(arlen)) loop
                     wait until rising_edge(clk);
-                    exit when rready = '1';
+                    rdata  <= slave_mem(((idx / 16) * 16) + ((idx + beat) mod 16));
+                    rvalid <= '1';
+                    if beat = to_integer(unsigned(arlen)) then
+                        rlast <= '1';
+                    else
+                        rlast <= '0';
+                    end if;
+                    loop
+                        wait until rising_edge(clk);
+                        exit when rready = '1';
+                    end loop;
+                    rvalid <= '0';
                 end loop;
-                rvalid <= '0';
             elsif awvalid = '1' or wvalid = '1' then
                 got_aw := false;
                 got_w  := false;
@@ -155,8 +170,9 @@ begin
                 wait until rising_edge(clk);
                 awready <= '0';
                 wready  <= '0';
+                axi_aw_count <= axi_aw_count + 1;
 
-                idx := to_integer(unsigned(aw_a_lat(5 downto 2)));
+                idx := (to_integer(unsigned(aw_a_lat(14 downto 14))) * 16) + to_integer(unsigned(aw_a_lat(5 downto 2)));
                 tmp := slave_mem(idx);
                 if w_s_lat(0) = '1' then tmp(7 downto 0)   := w_d_lat(7 downto 0);   end if;
                 if w_s_lat(1) = '1' then tmp(15 downto 8)  := w_d_lat(15 downto 8);  end if;
@@ -175,73 +191,213 @@ begin
     end process;
 
     stim: process
+        variable ar_before  : integer;
+        variable aw_before  : integer;
+        variable stall_cnt  : integer;
+
+        procedure do_dmem_write(
+            addr   : std_logic_vector(31 downto 0);
+            data   : std_logic_vector(31 downto 0);
+            funct3 : std_logic_vector(2 downto 0)
+        ) is
+        begin
+            dmem_req    <= '1';
+            dmem_we     <= '1';
+            dmem_funct3 <= funct3;
+            dmem_addr   <= addr;
+            dmem_wdata  <= data;
+            wait for 1 ns;
+            while stall = '1' loop
+                wait until rising_edge(clk);
+                wait for 1 ns;
+            end loop;
+            wait until rising_edge(clk);
+            dmem_req <= '0';
+            dmem_we  <= '0';
+            wait until rising_edge(clk);
+        end procedure;
+
+        procedure do_dmem_read(
+            addr       : std_logic_vector(31 downto 0);
+            funct3     : std_logic_vector(2 downto 0);
+            expected   : std_logic_vector(31 downto 0);
+            stalls_out : out integer;
+            msg        : string
+        ) is
+            variable cnt : integer := 0;
+        begin
+            dmem_req    <= '1';
+            dmem_we     <= '0';
+            dmem_funct3 <= funct3;
+            dmem_addr   <= addr;
+            wait for 1 ns;
+            while stall = '1' loop
+                cnt := cnt + 1;
+                wait until rising_edge(clk);
+                wait for 1 ns;
+            end loop;
+            assert dmem_rdata = expected report msg severity failure;
+            stalls_out := cnt;
+            wait until rising_edge(clk);
+            dmem_req <= '0';
+            wait until rising_edge(clk);
+        end procedure;
+
+        procedure do_ifetch(
+            addr       : std_logic_vector(31 downto 0);
+            expected   : std_logic_vector(31 downto 0);
+            stalls_out : out integer;
+            msg        : string
+        ) is
+            variable cnt : integer := 0;
+        begin
+            ifetch_req  <= '1';
+            ifetch_addr <= addr;
+            wait for 1 ns;
+            while stall = '1' loop
+                cnt := cnt + 1;
+                wait until rising_edge(clk);
+                wait for 1 ns;
+            end loop;
+            assert ifetch_data = expected report msg severity failure;
+            stalls_out := cnt;
+            wait until rising_edge(clk);
+            ifetch_req <= '0';
+            wait until rising_edge(clk);
+        end procedure;
     begin
         rst <= '1';
         wait for CLK_PERIOD * 3;
         rst <= '0';
         wait until rising_edge(clk);
 
-        -- 1. Word write (SW) to 0x10000004
-        dmem_req    <= '1';
-        dmem_we     <= '1';
-        dmem_funct3 <= F3_WORD;
-        dmem_addr   <= X"10000004";
-        dmem_wdata  <= X"CAFEBABE";
+        -- 1. Populate DDR3 lines via SW, SB, SH
+        do_dmem_write(X"10000004", X"CAFEBABE", F3_WORD);
+        do_dmem_write(X"10000006", X"00000080", F3_BYTE); -- -> 0xCA80BABE at 0x10000004
+        do_dmem_write(X"10000008", X"00008001", F3_HALF); -- -> 0x00008001 at 0x10000008
+        do_dmem_write(X"1000000C", X"DEADBEEF", F3_WORD);
+        do_dmem_write(X"10000010", X"11223344", F3_WORD); -- line 1
+        do_dmem_write(X"10004004", X"55667788", F3_WORD); -- index 0, tag 1 (aliases line 0!)
+
+        -- 2. D-Cache cold miss + 4-beat burst refill (LB sign-extension)
+        ar_before := axi_ar_count;
+        do_dmem_read(X"10000006", F3_BYTE, X"FFFFFF80", stall_cnt, "LB sign-extension failed");
+        assert axi_ar_count = ar_before + 1 report "Expected 1 AXI burst refill on D-Cache cold miss" severity failure;
+        assert stall_cnt > 2 report "Expected >2 stall cycles on cold miss" severity failure;
+
+        -- 3. D-Cache 0-cycle line-buffer (dbuf) hits across all words in line 0
+        ar_before := axi_ar_count;
+        do_dmem_read(X"10000006", F3_BYTE_U, X"00000080", stall_cnt, "LBU zero-extension failed");
+        assert stall_cnt = 0 and axi_ar_count = ar_before report "Expected 0-cycle dbuf hit on LBU" severity failure;
+
+        do_dmem_read(X"10000008", F3_HALF, X"FFFF8001", stall_cnt, "LH sign-extension failed");
+        assert stall_cnt = 0 and axi_ar_count = ar_before report "Expected 0-cycle dbuf hit on LH" severity failure;
+
+        do_dmem_read(X"10000008", F3_HALF_U, X"00008001", stall_cnt, "LHU zero-extension failed");
+        assert stall_cnt = 0 and axi_ar_count = ar_before report "Expected 0-cycle dbuf hit on LHU" severity failure;
+
+        do_dmem_read(X"1000000C", F3_WORD, X"DEADBEEF", stall_cnt, "LW word 3 failed");
+        assert stall_cnt = 0 and axi_ar_count = ar_before report "Expected 0-cycle dbuf hit on LW word 3" severity failure;
+
+        -- 4. D-Cache BRAM hit (evict dbuf with line 1, then hit line 0 in BRAM with 0 AXI reads)
+        ar_before := axi_ar_count;
+        do_dmem_read(X"10000010", F3_WORD, X"11223344", stall_cnt, "Line 1 cold miss failed");
+        assert axi_ar_count = ar_before + 1 report "Expected AXI refill for line 1" severity failure;
+
+        ar_before := axi_ar_count;
+        do_dmem_read(X"10000004", F3_WORD, X"CA80BABE", stall_cnt, "D-Cache BRAM hit data mismatch");
+        assert axi_ar_count = ar_before report "D-Cache BRAM hit must NOT issue AXI read!" severity failure;
+        assert stall_cnt = 2 report "Expected 2-cycle BRAM hit stall, got " & integer'image(stall_cnt) severity failure;
+
+        -- 5. D-Cache conflict miss (same 10-bit index 0, different 14-bit tag 1)
+        ar_before := axi_ar_count;
+        do_dmem_read(X"10004004", F3_WORD, X"55667788", stall_cnt, "Conflict miss tag 1 failed");
+        assert axi_ar_count = ar_before + 1 report "Expected AXI refill on tag conflict miss" severity failure;
+
+        ar_before := axi_ar_count;
+        do_dmem_read(X"10000004", F3_WORD, X"CA80BABE", stall_cnt, "Reload tag 0 after eviction failed");
+        assert axi_ar_count = ar_before + 1 report "Expected AXI refill after tag 0 was evicted" severity failure;
+
+        -- 6. Write-through coherency:
+        --    6a. Write to line currently in dbuf -> must invalidate dbuf + BRAM
+        do_dmem_write(X"10000004", X"A5A55A5A", F3_WORD);
+        ar_before := axi_ar_count;
+        do_dmem_read(X"10000004", F3_WORD, X"A5A55A5A", stall_cnt, "Coherency failed after dbuf write");
+        assert axi_ar_count = ar_before + 1 report "Expected AXI refill after dbuf invalidation" severity failure;
+
+        --    6b. Move line 1 into dbuf (line 0 is now BRAM-only), write to line 0
+        ar_before := axi_ar_count;
+        do_dmem_read(X"10000010", F3_WORD, X"11223344", stall_cnt, "Line 1 BRAM hit failed");
+        assert axi_ar_count = ar_before report "Expected line 1 BRAM hit" severity failure;
+
+        do_dmem_write(X"10000004", X"BEEFCAFE", F3_WORD);
+        -- Line 1 must STILL be a 0-cycle dbuf hit!
+        ar_before := axi_ar_count;
+        do_dmem_read(X"10000010", F3_WORD, X"11223344", stall_cnt, "Line 1 should remain in dbuf");
+        assert stall_cnt = 0 and axi_ar_count = ar_before report "Write to line 0 should not invalidate line 1 in dbuf" severity failure;
+        -- Line 0 must miss BRAM and fetch updated data!
+        ar_before := axi_ar_count;
+        do_dmem_read(X"10000004", F3_WORD, X"BEEFCAFE", stall_cnt, "Coherency failed after BRAM-only write");
+        assert axi_ar_count = ar_before + 1 report "Expected AXI refill after BRAM line invalidation" severity failure;
+
+        -- 7. I-Cache cold miss, 0-cycle ibuf sequential hits, BRAM hit, conflict miss
+        ar_before := axi_ar_count;
+        do_ifetch(X"10000004", X"BEEFCAFE", stall_cnt, "I-Cache cold miss failed");
+        assert axi_ar_count = ar_before + 1 report "Expected AXI refill on I-Cache cold miss" severity failure;
+
+        ar_before := axi_ar_count;
+        do_ifetch(X"10000008", X"00008001", stall_cnt, "I-Cache ibuf hit word 2 failed");
+        assert stall_cnt = 0 and axi_ar_count = ar_before report "Expected 0-cycle ibuf hit" severity failure;
+
+        do_ifetch(X"1000000C", X"DEADBEEF", stall_cnt, "I-Cache ibuf hit word 3 failed");
+        assert stall_cnt = 0 and axi_ar_count = ar_before report "Expected 0-cycle ibuf hit" severity failure;
+
+        ar_before := axi_ar_count;
+        do_ifetch(X"10000010", X"11223344", stall_cnt, "I-Cache line 1 cold miss failed");
+        assert axi_ar_count = ar_before + 1 report "Expected AXI refill for I-Cache line 1" severity failure;
+
+        ar_before := axi_ar_count;
+        do_ifetch(X"10000004", X"BEEFCAFE", stall_cnt, "I-Cache BRAM hit failed");
+        assert axi_ar_count = ar_before and stall_cnt = 2 report "Expected 2-cycle I-Cache BRAM hit with 0 AXI reads" severity failure;
+
+        ar_before := axi_ar_count;
+        do_ifetch(X"10004004", X"55667788", stall_cnt, "I-Cache conflict miss failed");
+        assert axi_ar_count = ar_before + 1 report "Expected AXI refill on I-Cache conflict miss" severity failure;
+
+        -- 8. Simultaneous ifetch miss + dmem write, while dmem_advance = '0' (div_stall active)
+        aw_before := axi_aw_count;
+        dmem_advance <= '0';
+        ifetch_req   <= '1';
+        ifetch_addr  <= X"10000010"; -- in I-Cache BRAM, misses ibuf (which holds 0x1000400x)
+        dmem_req     <= '1';
+        dmem_we      <= '1';
+        dmem_funct3  <= F3_WORD;
+        dmem_addr    <= X"1000000C";
+        dmem_wdata   <= X"12345678";
         wait for 1 ns;
         while stall = '1' loop
             wait until rising_edge(clk);
             wait for 1 ns;
         end loop;
-        wait until rising_edge(clk);
-        dmem_req <= '0';
-        wait until rising_edge(clk);
-
-        -- 2. Byte write (SB) 0x80 at 0x10000006 (byte 2)
-        dmem_req    <= '1';
-        dmem_we     <= '1';
-        dmem_funct3 <= F3_BYTE;
-        dmem_addr   <= X"10000006";
-        dmem_wdata  <= X"00000080";
-        wait for 1 ns;
-        while stall = '1' loop
+        assert ifetch_data = X"11223344" report "Simultaneous ifetch+write: ifetch mismatch" severity failure;
+        -- Hold dmem_advance='0' for 3 cycles: write MUST NOT re-fire!
+        for k in 1 to 3 loop
             wait until rising_edge(clk);
             wait for 1 ns;
+            assert stall = '0' report "stall must stay 0 while dmem_advance=0 after completion" severity failure;
         end loop;
+        assert axi_aw_count = aw_before + 1 report "Write must execute exactly once while dmem_advance=0" severity failure;
+        dmem_advance <= '1';
         wait until rising_edge(clk);
-        dmem_req <= '0';
+        ifetch_req <= '0';
+        dmem_req   <= '0';
+        dmem_we    <= '0';
         wait until rising_edge(clk);
 
-        -- 3. Signed byte read (LB) at 0x10000006 -> 0xFFFFFF80
-        dmem_req    <= '1';
-        dmem_we     <= '0';
-        dmem_funct3 <= F3_BYTE;
-        dmem_addr   <= X"10000006";
-        wait for 1 ns;
-        while stall = '1' loop
-            wait until rising_edge(clk);
-            wait for 1 ns;
-        end loop;
-        assert dmem_rdata = X"FFFFFF80" report "LB sign-extension failed" severity error;
-        wait until rising_edge(clk);
-        dmem_req <= '0';
-        wait until rising_edge(clk);
+        -- Verify the simultaneous write landed in DDR3
+        do_dmem_read(X"1000000C", F3_WORD, X"12345678", stall_cnt, "Simultaneous write data not committed");
 
-        -- 4. Instruction fetch (0x10000004) + Data Load (0x10000004) on same cycle
-        ifetch_req  <= '1';
-        ifetch_addr <= X"10000004";
-        dmem_req    <= '1';
-        dmem_we     <= '0';
-        dmem_funct3 <= F3_WORD;
-        dmem_addr   <= X"10000004";
-        wait for 1 ns;
-        while stall = '1' loop
-            wait until rising_edge(clk);
-            wait for 1 ns;
-        end loop;
-        assert ifetch_data = X"CA80BABE" report "ifetch data mismatch" severity error;
-        assert dmem_rdata  = X"CA80BABE" report "dmem word read mismatch" severity error;
-
-        report "tb_AXI4_Master passed successfully." severity note;
+        report "tb_AXI4_Master (all 8 cache/coherency/burst/hazard test groups) passed successfully." severity note;
         std.env.stop;
         wait;
     end process;

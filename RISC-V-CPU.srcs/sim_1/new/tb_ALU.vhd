@@ -42,31 +42,41 @@ begin
         in_2     <= std_logic_vector(to_signed(3, 32));
         alu_ctrl <= ALU_SLT;
         wait for 10 ns;
-        assert alu_result = X"00000001" report "ALU_SLT failed" severity error;
+        assert alu_result = X"00000001" and zero = '0' report "ALU_SLT (<) failed" severity error;
 
+        in_1     <= std_logic_vector(to_signed(3, 32));
+        in_2     <= std_logic_vector(to_signed(-5, 32));
+        alu_ctrl <= ALU_SLT;
+        wait for 10 ns;
+        assert alu_result = X"00000000" and zero = '1' report "ALU_SLT (>) failed" severity error;
+
+        in_1     <= std_logic_vector(to_signed(-5, 32));
+        in_2     <= std_logic_vector(to_signed(3, 32));
         alu_ctrl <= ALU_SLTU;
         wait for 10 ns;
-        assert alu_result = X"00000000" report "ALU_SLTU failed" severity error;
+        assert alu_result = X"00000000" and zero = '1' report "ALU_SLTU (>=) failed" severity error;
 
-        in_1     <= std_logic_vector(to_signed(-7, 32));
-        in_2     <= std_logic_vector(to_signed(6, 32));
-        alu_ctrl <= ALU_MUL;
+        in_1     <= std_logic_vector(to_signed(3, 32));
+        in_2     <= std_logic_vector(to_signed(-5, 32));
+        alu_ctrl <= ALU_SLTU;
         wait for 10 ns;
-        assert alu_result = std_logic_vector(to_signed(-42, 32)) report "ALU_MUL failed" severity error;
-
-        alu_ctrl <= ALU_MULH;
-        wait for 10 ns;
-        assert alu_result = X"FFFFFFFF" report "ALU_MULH failed" severity error;
+        assert alu_result = X"00000001" and zero = '0' report "ALU_SLTU (<) failed" severity error;
 
         in_1     <= X"80000000";
-        in_2     <= X"00000002";
-        alu_ctrl <= ALU_MULHSU;
+        in_2     <= X"00000004";
+        alu_ctrl <= ALU_SRA;
         wait for 10 ns;
-        assert alu_result = X"FFFFFFFF" report "ALU_MULHSU failed" severity error;
+        assert alu_result = X"F8000000" report "ALU_SRA failed" severity error;
 
-        alu_ctrl <= ALU_MULHU;
+        alu_ctrl <= ALU_SRL;
         wait for 10 ns;
-        assert alu_result = X"00000001" report "ALU_MULHU failed" severity error;
+        assert alu_result = X"08000000" report "ALU_SRL failed" severity error;
+
+        in_1     <= X"12345678";
+        in_2     <= X"CAFEBABE";
+        alu_ctrl <= ALU_PASS_B;
+        wait for 10 ns;
+        assert alu_result = X"CAFEBABE" report "ALU_PASS_B failed" severity error;
 
         report "tb_ALU passed successfully." severity note;
         wait;
