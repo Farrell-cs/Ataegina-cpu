@@ -3,7 +3,10 @@
 #define VRAM       ((volatile uint8_t *)0x80000000)
 #define BUTTONS    (*(volatile uint32_t *)0x80010000)
 #define TIMER_MS   (*(volatile uint32_t *)0x80010004)
-#define VIDEO_BASE ((const uint8_t *)0x11000000)
+#ifndef VIDEO_BASE_ADDR
+#define VIDEO_BASE_ADDR 0x11000000U
+#endif
+#define VIDEO_BASE ((const uint8_t *)VIDEO_BASE_ADDR)
 
 #define SCREEN_W   320
 #define SCREEN_H   180

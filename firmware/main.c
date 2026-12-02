@@ -3,8 +3,12 @@
 #define VRAM       ((volatile uint8_t*)0x80000000)
 #define BUTTONS    (*(volatile uint32_t*)0x80010000)
 
+#ifndef SCREEN_W
 #define SCREEN_W   160
+#endif
+#ifndef SCREEN_H
 #define SCREEN_H   90
+#endif
 
 #define COLOR_BLACK 0x00
 #define COLOR_WHITE 0xFF
