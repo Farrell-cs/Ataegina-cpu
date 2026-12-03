@@ -121,9 +121,9 @@ static int write_bmp_24(const char *path, const uint32_t *fb, int w, int h) {
 static void update_btn_mask(void) {
     const uint8_t *keys = SDL_GetKeyboardState(NULL);
     int mask = 0;
-    if (keys[SDL_SCANCODE_UP] || keys[SDL_SCANCODE_W] || keys[SDL_SCANCODE_LEFT] || keys[SDL_SCANCODE_A]) mask |= 0x1;
-    if (keys[SDL_SCANCODE_DOWN] || keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_RIGHT] || keys[SDL_SCANCODE_D]) mask |= 0x2;
-    if (keys[SDL_SCANCODE_R] || keys[SDL_SCANCODE_SPACE] || keys[SDL_SCANCODE_RETURN]) mask |= 0x4;
+    if (keys[SDL_SCANCODE_UP] || keys[SDL_SCANCODE_W]) mask |= 0x1;
+    if (keys[SDL_SCANCODE_DOWN] || keys[SDL_SCANCODE_S]) mask |= 0x2;
+    if (keys[SDL_SCANCODE_R] || keys[SDL_SCANCODE_SPACE]) mask |= 0x4;
     for (int i = 0; i < 3; i++) {
         if (g_mon.latch_frames_left[i] > 0) {
             mask |= (1 << i);
@@ -143,9 +143,9 @@ static void poll_sdl_events(void) {
             if (sym == SDLK_ESCAPE) {
                 g_mon.quit_requested = 1;
             } else if (!ev.key.repeat) {
-                if (sym == SDLK_UP || sym == SDLK_w || sym == SDLK_LEFT || sym == SDLK_a) g_mon.latch_frames_left[0] = 2;
-                else if (sym == SDLK_DOWN || sym == SDLK_s || sym == SDLK_RIGHT || sym == SDLK_d) g_mon.latch_frames_left[1] = 2;
-                else if (sym == SDLK_r || sym == SDLK_SPACE || sym == SDLK_RETURN) g_mon.latch_frames_left[2] = 2;
+                if (sym == SDLK_UP || sym == SDLK_w) g_mon.latch_frames_left[0] = 2;
+                else if (sym == SDLK_DOWN || sym == SDLK_s) g_mon.latch_frames_left[1] = 2;
+                else if (sym == SDLK_r || sym == SDLK_SPACE) g_mon.latch_frames_left[2] = 2;
             }
         }
     }

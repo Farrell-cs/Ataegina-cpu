@@ -54,7 +54,6 @@ RTL_FILES = [
 
 TB_FILES = [
     SIM_DIR / "tmds_receiver.vhd",
-    SIM_DIR / "axi4_ddr3_sim.vhd",
     SIM_DIR / "tb_hdmi_dvi.vhd",
     SIM_DIR / "tb_cpu_hdmi.vhd",
 ]
@@ -144,16 +143,9 @@ def compile_all(target_entity, env, build_dir, native_res=False, fast_rgb=False)
     sdl_lib = Path(r"C:\msys64\ucrt64\lib")
     mon_c = SIM_DIR / "hdmi_monitor.c"
     mon_o = build_dir / "hdmi_monitor.o"
-    ddr_c = SIM_DIR / "ddr3_sim.c"
-    ddr_o = build_dir / "ddr3_sim.o"
 
     run_cmd(
         [gcc, "-O3", "-march=native", "-Wall", "-Wextra", f"-I{sdl_inc}", "-c", mon_c, "-o", mon_o],
-        cwd=build_dir,
-        env=env,
-    )
-    run_cmd(
-        [gcc, "-O3", "-march=native", "-Wall", "-Wextra", "-c", ddr_c, "-o", ddr_o],
         cwd=build_dir,
         env=env,
     )
@@ -183,7 +175,6 @@ def compile_all(target_entity, env, build_dir, native_res=False, fast_rgb=False)
             "-e",
             *ghdl_flags,
             f"-Wl,{mon_o}",
-            f"-Wl,{ddr_o}",
             f"-Wl,-L{sdl_lib}",
             "-Wl,-lSDL2",
             "-o",
@@ -196,45 +187,16 @@ def compile_all(target_entity, env, build_dir, native_res=False, fast_rgb=False)
     return exe_path
 
 
-def prepare_ddr_boot_imem():
-    """Write the 2-instruction DDR3 boot trampoline (ddr_boot.s) into sim_fw/imem.mem."""
-    SIM_FW_DIR.mkdir(parents=True, exist_ok=True)
-    # lui  t0, 0x10000  -> 0x100002B7
-    # jalr zero, 0(t0)  -> 0x00028067
-    (SIM_FW_DIR / "imem.mem").write_text("100002B7\n00028067\n", encoding="ascii")
-    (SIM_FW_DIR / "dmem.mem").write_text("00000000\n", encoding="ascii")
-
-
-def default_ddr_load_spec():
-    dist_dir = FW_DIR / "gui" / "dist"
-    candidates = [
-        (dist_dir / "gui.bin",        0x10000000),
-        (dist_dir / "pong.bin",       0x10200000),
-        (dist_dir / "raycast.bin",    0x10400000),
-        (dist_dir / "mandelbrot.bin", 0x10600000),
-        (dist_dir / "bad_apple.bin",  0x10800000),
-        (dist_dir / "doom.bin",       0x12000000),
-        (FW_DIR / "doom" / "doom1.wad", 0x11000000),
-        (FW_DIR / "bad_apple" / "bad_apple.bapp", 0x13000000),
-    ]
-    entries = [f"{p.resolve()}@0x{addr:08X}" for p, addr in candidates if p.exists()]
-    if not entries:
-        sys.exit("Error: No DDR3 binaries found in firmware/gui/dist/. Run firmware/gui/build_all.py first.")
-    return ";".join(entries)
-
-
 def main():
     parser = argparse.ArgumentParser(description="Build and run GHDL DVI/HDMI video simulation.")
     parser.add_argument("target", choices=["hdmi", "cpu"], help="'hdmi' tests HDMI_Controller; 'cpu' tests full CPU_Top.")
     parser.add_argument("--mode", choices=["verify", "live"], default="verify", help="Headless timing+BMP check or live SDL2 window.")
     parser.add_argument("--frames", type=int, default=None, help="Frames to capture before stopping (default: auto in verify, 0=unlimited in live).")
     parser.add_argument("--out", type=str, default=None, help="Output BMP path (default: <target>_*_frame.bmp in verify mode).")
-    parser.add_argument("--native-res", action="store_true", help="Simulate at native 320x180 framebuffer resolution (~15.8x fewer pixels/frame).")
+    parser.add_argument("--native-res", action="store_true", help="Simulate at native 160x90 framebuffer resolution (~62x fewer pixels/frame).")
     parser.add_argument("--fast-rgb", action="store_true", help="Bypass 368.75 MHz 10:1 DDR SERDES/TMDS and sample pixel-rate RGB directly.")
     parser.add_argument("--fast-fw", action="store_true", help="Use -DSIM_FAST firmware (shorter Pong delay loop) in tools/hdmi_sim/sim_fw/.")
     parser.add_argument("--fw", type=str, default="main.c", help="Firmware C source to compile when --fast-fw is used (default: main.c).")
-    parser.add_argument("--ddr", action="store_true", help="Boot from DDR3 (0x10000000) and preload firmware/gui/dist/* into simulated AXI4 DDR3.")
-    parser.add_argument("--ddr-load", type=str, default=None, help="Custom DDR3_SIM_LOAD spec ('file@0x10000000;...'). Implies --ddr.")
     parser.add_argument("--fast", action="store_true", help="Preset: enables --fast-rgb at 720p (uses root imem.mem/dmem.mem).")
     parser.add_argument("--no-build", action="store_true", help="Skip recompiling if executable already exists.")
     args = parser.parse_args()
@@ -242,7 +204,6 @@ def main():
     native_res = args.native_res
     fast_rgb = args.fast_rgb or args.fast
     fast_fw = args.fast_fw
-    use_ddr = args.ddr or (args.ddr_load is not None)
 
     env = build_env()
     target_entity = TARGETS[args.target]
@@ -261,10 +222,7 @@ def main():
     if not args.no_build or not exe_path.exists():
         exe_path = compile_all(target_entity, env, build_dir, native_res=native_res, fast_rgb=fast_rgb)
 
-    if use_ddr:
-        prepare_ddr_boot_imem()
-        env["DDR3_SIM_LOAD"] = args.ddr_load if args.ddr_load else default_ddr_load_spec()
-    elif fast_fw:
+    if fast_fw:
         compile_sim_firmware(env, src_file=args.fw)
 
     env["HDMI_SIM_MODE"] = args.mode
@@ -288,9 +246,9 @@ def main():
 
     sim_cmd = [exe_path, "--ieee-asserts=disable"]
     if native_res:
-        sim_cmd.extend(["-gFRAME_WIDTH=320", "-gFRAME_HEIGHT=180"])
+        sim_cmd.extend(["-gFRAME_WIDTH=160", "-gFRAME_HEIGHT=90"])
 
-    sim_cwd = SIM_FW_DIR if (fast_fw or use_ddr) else REPO_ROOT
+    sim_cwd = SIM_FW_DIR if fast_fw else REPO_ROOT
     flags = getattr(subprocess, "HIGH_PRIORITY_CLASS", 0) if sys.platform == "win32" else 0
     run_cmd(sim_cmd, cwd=sim_cwd, env=env, creationflags=flags)
 

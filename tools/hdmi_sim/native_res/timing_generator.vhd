@@ -2,8 +2,7 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
--- Simulation-only native 320x180 timing generator (drops into work without touching RTL).
--- Runs ~15.8x faster per frame than full 1280x720 (78,280 vs 1,236,000 pixel clocks/frame).
+-- Simulation-only native 160x90 timing generator (drops into work without touching RTL).
 entity timing_generator is
     generic (
         GEN_PIX_LOC : boolean := true;
@@ -20,17 +19,17 @@ end timing_generator;
 
 architecture rtl of timing_generator is
 
-    constant H_VIDEO : integer := 320;
-    constant H_FP    : integer := 18;
-    constant H_SYNC  : integer := 20;
-    constant H_BP    : integer := 54;
-    constant H_TOTAL : integer := 412;
+    constant H_VIDEO : integer := 160;
+    constant H_FP    : integer := 9;
+    constant H_SYNC  : integer := 10;
+    constant H_BP    : integer := 27;
+    constant H_TOTAL : integer := 206;
 
-    constant V_VIDEO : integer := 180;
+    constant V_VIDEO : integer := 90;
     constant V_FP    : integer := 2;
     constant V_SYNC  : integer := 2;
-    constant V_BP    : integer := 6;
-    constant V_TOTAL : integer := 190;
+    constant V_BP    : integer := 3;
+    constant V_TOTAL : integer := 97;
 
     constant H_POL   : std_logic := '1';
     constant V_POL   : std_logic := '1';
@@ -60,11 +59,11 @@ begin
     hsync        <= H_POL when (hcount >= H_VIDEO + H_FP) and (hcount < H_TOTAL - H_BP) else not H_POL;
     vsync        <= V_POL when (vcount >= V_VIDEO + V_FP) and (vcount < V_TOTAL - V_BP) else not V_POL;
 
-    -- Framebuffer_RAM slices pixel_x(10 downto 2) and pixel_y(9 downto 2), so shift by 2 for 1:1 320x180 readback.
+    -- Framebuffer_RAM slices pixel_x(10 downto 3) and pixel_y(9 downto 3), so shift by 3 for 1:1 readback.
     g0: if GEN_PIX_LOC = true generate
     begin
-        pixel_x <= std_logic_vector(shift_left(hcount, 2)) when hcount < H_VIDEO else (others => '0');
-        pixel_y <= std_logic_vector(shift_left(vcount, 2)) when vcount < V_VIDEO else (others => '0');
+        pixel_x <= std_logic_vector(shift_left(hcount, 3)) when hcount < H_VIDEO else (others => '0');
+        pixel_y <= std_logic_vector(shift_left(vcount, 3)) when vcount < V_VIDEO else (others => '0');
     end generate;
 
     g1: if GEN_PIX_LOC = false generate
