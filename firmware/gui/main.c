@@ -7,14 +7,17 @@
 #define SLOT_RAYCAST    0x10400000U
 #define SLOT_MANDELBROT 0x10600000U
 #define SLOT_BAD_APPLE  0x10800000U
+#define SLOT_GAMEBOY    0x10A00000U
 #define SLOT_DOOM       0x12000000U
 
 /* DDR3 Asset Addresses */
 #define DOOM_WAD_ADDR       0x11000000U
 #define BAD_APPLE_DATA_ADDR 0x13000000U
+#define GB_ROM_ADDR         0x14000000U
 
-#define MAGIC_IWAD 0x44415749U /* "IWAD" little-endian */
-#define MAGIC_BAPP 0x42415050U /* BappHeader.magic */
+#define MAGIC_IWAD    0x44415749U /* "IWAD" little-endian */
+#define MAGIC_BAPP    0x42415050U /* BappHeader.magic */
+#define MAGIC_GB_LOGO 0x6666EDCEU /* Game Boy header Nintendo logo @ +0x104 */
 
 typedef struct {
     const char *title;
@@ -33,6 +36,14 @@ static const GameEntry GAMES[] = {
         SLOT_DOOM,
         DOOM_WAD_ADDR,
         MAGIC_IWAD
+    },
+    {
+        "GAME BOY",
+        "PEANUT-GB DMG EMULATOR",
+        ICON_GAMEBOY,
+        SLOT_GAMEBOY,
+        GB_ROM_ADDR + 0x104U,
+        MAGIC_GB_LOGO
     },
     {
         "BAD APPLE",
