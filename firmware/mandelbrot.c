@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include "common/keyboard.h"
 
 #define VRAM     ((volatile uint8_t*)0x80000000)
 #define BUTTONS  (*(volatile uint32_t*)0x80010000)
@@ -66,15 +67,55 @@ static void render_mandelbrot(fix16_t x_min, fix16_t x_max, fix16_t y_min, fix16
 }
 
 int main(void) {
-    fix16_t x_min = FLOAT_TO_FIX(-2.2);
-    fix16_t x_max = FLOAT_TO_FIX( 1.0);
-    fix16_t y_min = FLOAT_TO_FIX(-1.1);
-    fix16_t y_max = FLOAT_TO_FIX( 1.1);
+    fix16_t cx = FLOAT_TO_FIX(-0.6);
+    fix16_t cy = FLOAT_TO_FIX( 0.0);
+    fix16_t half_w = FLOAT_TO_FIX(1.6);
+    fix16_t half_h = FLOAT_TO_FIX(1.1);
 
-    render_mandelbrot(x_min, x_max, y_min, y_max);
+    render_mandelbrot(cx - half_w, cx + half_w, cy - half_h, cy + half_h);
 
     while (1) {
-        // Hold rendered frame
+        uint32_t b = BUTTONS;
+        uint32_t k = kbd_read();
+        int dirty = 0;
+
+        if (k & KBD_HOME) {
+            kbd_return_home();
+        }
+        if ((b & 0x4U) || (k & KBD_RESET)) {
+            cx = FLOAT_TO_FIX(-0.6);
+            cy = FLOAT_TO_FIX( 0.0);
+            half_w = FLOAT_TO_FIX(1.6);
+            half_h = FLOAT_TO_FIX(1.1);
+            dirty = 1;
+        } else {
+            fix16_t pan_x = half_w >> 2;
+            fix16_t pan_y = half_h >> 2;
+            if (k & KBD_LEFT)  { cx -= pan_x; dirty = 1; }
+            if (k & KBD_RIGHT) { cx += pan_x; dirty = 1; }
+            if (k & KBD_UP)    { cy -= pan_y; dirty = 1; }
+            if (k & KBD_DOWN)  { cy += pan_y; dirty = 1; }
+            if ((b & 0x1U) || (k & (KBD_USE | KBD_ENTER | KBD_YES))) {
+                /* Zoom in (0.75x) */
+                if (half_w > 64) {
+                    half_w = (half_w * 3) >> 2;
+                    half_h = (half_h * 3) >> 2;
+                    dirty = 1;
+                }
+            }
+            if ((b & 0x2U) || (k & (KBD_STRAFE_L | KBD_NO))) {
+                /* Zoom out (1.33x) */
+                if (half_w < FLOAT_TO_FIX(3.0)) {
+                    half_w = (half_w * 4) / 3;
+                    half_h = (half_h * 4) / 3;
+                    dirty = 1;
+                }
+            }
+        }
+
+        if (dirty) {
+            render_mandelbrot(cx - half_w, cx + half_w, cy - half_h, cy + half_h);
+        }
     }
     return 0;
 }

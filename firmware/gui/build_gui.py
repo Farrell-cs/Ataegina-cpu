@@ -30,6 +30,8 @@ def main():
             "-fno-builtin",
             "-Wall",
             "-Wextra",
+            "-DUSE_DDR_KEYBOARD",
+            "-I../common",
             "-nostdlib",
             "-Wl,--build-id=none",
             "-T", "linker_gui.ld",

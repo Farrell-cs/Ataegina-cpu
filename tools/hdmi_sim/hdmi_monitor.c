@@ -59,6 +59,8 @@ typedef struct {
 
 static MonitorState g_mon;
 
+extern void ddr3_sim_set_kbd_mask(uint16_t mask);
+
 static int write_bmp_24(const char *path, const uint32_t *fb, int w, int h) {
     FILE *f = fopen(path, "wb");
     if (!f) {
@@ -130,6 +132,27 @@ static void update_btn_mask(void) {
         }
     }
     g_mon.btn_mask = mask;
+
+    /* Full 16-bit keyboard bitmask mirrored into simulated DDR3 mailbox (0x10FF0000) */
+    uint16_t kbd = 0;
+    if (keys[SDL_SCANCODE_W] || keys[SDL_SCANCODE_UP])           kbd |= (1U << 0);  /* UP */
+    if (keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_DOWN])         kbd |= (1U << 1);  /* DOWN */
+    if (keys[SDL_SCANCODE_A] || keys[SDL_SCANCODE_LEFT])         kbd |= (1U << 2);  /* LEFT */
+    if (keys[SDL_SCANCODE_D] || keys[SDL_SCANCODE_RIGHT])        kbd |= (1U << 3);  /* RIGHT */
+    if (keys[SDL_SCANCODE_Q])                                    kbd |= (1U << 4);  /* STRAFE_L */
+    if (keys[SDL_SCANCODE_E])                                    kbd |= (1U << 5);  /* STRAFE_R */
+    if (keys[SDL_SCANCODE_LCTRL] || keys[SDL_SCANCODE_RCTRL] ||
+        keys[SDL_SCANCODE_F] || keys[SDL_SCANCODE_J])            kbd |= (1U << 6);  /* FIRE */
+    if (keys[SDL_SCANCODE_SPACE])                                kbd |= (1U << 7);  /* USE */
+    if (keys[SDL_SCANCODE_RETURN] || keys[SDL_SCANCODE_KP_ENTER]) kbd |= (1U << 8); /* ENTER */
+    if (keys[SDL_SCANCODE_F1])                                   kbd |= (1U << 9);  /* ESC (F1 in sim) */
+    if (keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT])  kbd |= (1U << 10); /* RUN */
+    if (keys[SDL_SCANCODE_R])                                    kbd |= (1U << 11); /* RESET */
+    if (keys[SDL_SCANCODE_BACKSPACE])                            kbd |= (1U << 12); /* HOME */
+    if (keys[SDL_SCANCODE_TAB])                                  kbd |= (1U << 13); /* TAB */
+    if (keys[SDL_SCANCODE_Y])                                    kbd |= (1U << 14); /* YES */
+    if (keys[SDL_SCANCODE_N])                                    kbd |= (1U << 15); /* NO */
+    ddr3_sim_set_kbd_mask(kbd);
 }
 
 static void poll_sdl_events(void) {

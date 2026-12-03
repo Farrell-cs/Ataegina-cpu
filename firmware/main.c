@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include "common/keyboard.h"
 
 #define VRAM       ((volatile uint8_t*)0x80000000)
 #define BUTTONS    (*(volatile uint32_t*)0x80010000)
@@ -152,7 +153,11 @@ int main(void) {
 
     while (1) {
         uint32_t btn = BUTTONS;
-        if (btn & 0x04) {
+        uint32_t k = kbd_read();
+        if (k & KBD_HOME) {
+            kbd_return_home();
+        }
+        if ((btn & 0x04) || (k & (KBD_RESET | KBD_USE))) {
             score[0] = 0;
             score[1] = 0;
             init_game();
@@ -162,8 +167,8 @@ int main(void) {
             old_p1_y   = paddle[1].y;
             continue;
         }
-        if (btn & 0x01) move_paddle(1);
-        if (btn & 0x02) move_paddle(0);
+        if ((btn & 0x01) || (k & KBD_UP))   move_paddle(1);
+        if ((btn & 0x02) || (k & KBD_DOWN)) move_paddle(0);
 
         move_paddle_ai();
         move_ball();

@@ -18,6 +18,7 @@ def main():
         RV_GCC, "-march=rv32im", "-mabi=ilp32", "-O2",
         "-DDOOMGENERIC_RESX=320", "-DDOOMGENERIC_RESY=200",
         "-DFORCE_SOFTWARE_RENDERER",
+        "-DUSE_DDR_KEYBOARD", "-I../common",
         "-ffunction-sections", "-fdata-sections",
         "-nostartfiles", "-Wl,--gc-sections", "-Wl,--build-id=none",
         "-T", "linker_ddr.ld",

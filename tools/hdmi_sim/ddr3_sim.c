@@ -6,9 +6,18 @@
 /* Simulated 64 MB DDR3 backing store mapped at 0x10000000 - 0x13FFFFFF */
 #define DDR3_BASE 0x10000000U
 #define DDR3_SIZE (64U * 1024U * 1024U)
+#define KBD_STATE_ADDR 0x10FF0000U
+#define KBD_MAGIC      0x4B42U
 
 static uint8_t *g_ddr = NULL;
 static int g_initialized = 0;
+static int g_kbd_active = 0;
+static uint16_t g_kbd_mask = 0;
+
+void ddr3_sim_set_kbd_mask(uint16_t mask) {
+    g_kbd_active = 1;
+    g_kbd_mask = mask;
+}
 
 static void load_file_into_ddr(const char *path, uint32_t addr) {
     if (addr < DDR3_BASE || addr >= DDR3_BASE + DDR3_SIZE) {
@@ -70,6 +79,9 @@ static void ddr3_ensure_init(void) {
 int32_t c_ddr3_read32(int32_t addr_i) {
     ddr3_ensure_init();
     uint32_t addr = ((uint32_t)addr_i) & ~3U;
+    if (addr == KBD_STATE_ADDR && g_kbd_active) {
+        return (int32_t)(((uint32_t)KBD_MAGIC << 16) | (uint32_t)g_kbd_mask);
+    }
     if (addr < DDR3_BASE || addr + 4U > DDR3_BASE + DDR3_SIZE) {
         return 0;
     }

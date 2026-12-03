@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include "common/keyboard.h"
 
 #define VRAM     ((volatile uint8_t*)0x80000000)
 #define BUTTONS  (*(volatile uint32_t*)0x80010000)
@@ -157,15 +158,47 @@ int main(void) {
         render_frame(pos_x, pos_y, dir_x, dir_y, plane_x, plane_y);
 
         uint32_t b = BUTTONS;
-        if (b & 0x1) { // Turn left
+        uint32_t k = kbd_read();
+
+        if (k & KBD_HOME) {
+            kbd_return_home();
+        }
+        if (k & KBD_RESET) {
+            pos_x   = FLOAT_TO_FIX(1.5);
+            pos_y   = FLOAT_TO_FIX(1.5);
+            dir_x   = FLOAT_TO_FIX(0.866);
+            dir_y   = FLOAT_TO_FIX(0.500);
+            plane_x = FLOAT_TO_FIX(-0.330);
+            plane_y = FLOAT_TO_FIX(0.571);
+            continue;
+        }
+        if ((b & 0x1) || (k & KBD_LEFT)) { // Turn left
             rotate(&dir_x, &dir_y, &plane_x, &plane_y, cos_p, -sin_p);
         }
-        if (b & 0x4) { // Turn right
+        if ((b & 0x4) || (k & KBD_RIGHT)) { // Turn right
             rotate(&dir_x, &dir_y, &plane_x, &plane_y, cos_p, sin_p);
         }
-        if (b & 0x2) { // Move forward with wall collision
+        if ((b & 0x2) || (k & KBD_UP)) { // Move forward with wall collision
             fix16_t nx = pos_x + fix_mul(dir_x, move_spd);
             fix16_t ny = pos_y + fix_mul(dir_y, move_spd);
+            if (world_map[pos_y >> 16][nx >> 16] == 0) pos_x = nx;
+            if (world_map[ny >> 16][pos_x >> 16] == 0) pos_y = ny;
+        }
+        if (k & KBD_DOWN) { // Move backward
+            fix16_t nx = pos_x - fix_mul(dir_x, move_spd);
+            fix16_t ny = pos_y - fix_mul(dir_y, move_spd);
+            if (world_map[pos_y >> 16][nx >> 16] == 0) pos_x = nx;
+            if (world_map[ny >> 16][pos_x >> 16] == 0) pos_y = ny;
+        }
+        if (k & KBD_STRAFE_L) { // Strafe left (perpendicular to dir)
+            fix16_t nx = pos_x + fix_mul(dir_y, move_spd);
+            fix16_t ny = pos_y - fix_mul(dir_x, move_spd);
+            if (world_map[pos_y >> 16][nx >> 16] == 0) pos_x = nx;
+            if (world_map[ny >> 16][pos_x >> 16] == 0) pos_y = ny;
+        }
+        if (k & KBD_STRAFE_R) { // Strafe right
+            fix16_t nx = pos_x - fix_mul(dir_y, move_spd);
+            fix16_t ny = pos_y + fix_mul(dir_x, move_spd);
             if (world_map[pos_y >> 16][nx >> 16] == 0) pos_x = nx;
             if (world_map[ny >> 16][pos_x >> 16] == 0) pos_y = ny;
         }

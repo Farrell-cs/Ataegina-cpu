@@ -12,6 +12,8 @@ subprocess.check_call(
         "-march=rv32im",
         "-mabi=ilp32",
         "-O2",
+        "-DUSE_DDR_KEYBOARD",
+        "-I../common",
         "-nostdlib",
         "-Wl,--build-id=none",
         "-T", "../doom/linker_ddr.ld",
