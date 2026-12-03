@@ -42,12 +42,7 @@ __pycache__/
 *.xsa
 
 # Firmware assets & generated build files
-firmware/*.bin
 firmware/*.elf
-firmware/doom/*.wad
-firmware/doom/*.WAD
 firmware/doom/*.elf
-firmware/doom/*.bin
 firmware/bad_apple/*.elf
-firmware/bad_apple/*.bin
-firmware/bad_apple/*.mp4
+

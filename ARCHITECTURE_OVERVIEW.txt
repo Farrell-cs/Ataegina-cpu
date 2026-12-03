@@ -1,0 +1,96 @@
+RISC-V RV32IM 5-STAGE PIPELINED CPU + HDMI + DDR3 SYSTEM OVERVIEW
+=================================================================
+
+1. THE BIG PICTURE
+------------------
+Your Zybo Z7-10 has two halves:
+- PS (Processing System): Hardwired ARM chip + DDR3 memory controller.
+- PL (Programmable Logic): FPGA fabric where your custom VHDL CPU & HDMI live.
+
+  [Buttons / Timer]       [4 KB BRAM IMEM/DMEM]
+          |                         |
+          v                         v
+  +-----------------------------------------------+
+  |   Custom 5-Stage Pipelined RV32IM CPU         |  (73.75 MHz)
+  |   IF --> ID --> EX (ALU + MUL/DIV) --> MEM --> WB
+  +----------+-------------------------+----------+
+             | 0x1000_0000..0x1FFF_FFFF| 0x8000_0000..0x8000_FFFF
+             v                         v
+  +-------------------------+  +-------------------------+
+  | 16KB I-Cache + D-Cache  |  | 320x180 RGB332 VRAM     |
+  | + AXI4 Master           |  | (Framebuffer_RAM)       |
+  +----------+--------------+  +----------+--------------+
+             | S_AXI_HP0                  | 4x scaled to 1280x720
+             v                            v
+     [Zynq PS -> 512 MB DDR3]       [HDMI_Controller -> Monitor]
+
+
+2. INSIDE THE CPU (CPU_Top.vhd)
+-------------------------------
+Your CPU runs the RV32IM instruction set (base 32-bit integer + hardware
+multiply/divide) at 73.75 MHz using a classic 5-stage pipeline:
+
+  1. IF  (Instruction Fetch):  PC fetches the next 32-bit instruction from
+                               BRAM (imem.mem) or DDR3 (AXI4_Master).
+  2. ID  (Instruction Decode): Control decodes the opcode, Imm_Gen builds
+                               the immediate, and Registers reads rs1/rs2
+                               (with WB -> ID write-through bypass).
+  3. EX  (Execute):            ALU handles add/sub/logic/shift/compare;
+                               Div_Unit handles 2-cycle MUL* and 32-cycle
+                               DIV*/REM*; Branch_And resolves branches/jumps.
+  4. MEM (Memory):             Reads/writes BRAM Data Memory, DDR3
+                               (AXI4_Master), HDMI VRAM, or MMIO.
+  5. WB  (Writeback):          Selects final result (ALU/MUL/DIV vs. load)
+                               and writes it back to Registers.
+
+Hazard Handling:
+- Forwarding_Unit.vhd: Forwards results from EX/MEM (highest priority) or
+                       MEM/WB directly into EX ALU inputs & store data.
+- Hazard_Unit.vhd:     Inserts a 1-cycle bubble if an instruction immediately
+                       uses a register loaded by LW (load-use stall).
+- Branch Flush:        When a branch/jump is taken in EX, the 2 wrong-path
+                       instructions in IF/ID and ID/EX are flushed to NOPs.
+
+
+3. MEMORY MAP
+-------------
+Everything (RAM, DDR3, HDMI VRAM, buttons, timer) shares one 32-bit address space:
+
+  0x0000_0000 - 0x0000_0FFF : Instruction_Memory (4 KB BRAM)
+                              Holds the 2-instruction ddr_boot.s jump stub
+                              (lui + jalr to 0x1000_0000).
+  0x0000_1000 - 0x0000_1FFF : Data_Memory (4 KB BRAM)
+                              Small on-chip scratch RAM for BRAM demos.
+  0x1000_0000 - 0x1FFF_FFFF : DDR3 (256 MB) via AXI4_Master
+                              0x1000_0000 = program (doom.bin / bad_apple.bin)
+                              0x1100_0000 = data (doom1.wad / bad_apple_video.bin)
+  0x8000_0000 - 0x8000_FFFF : Framebuffer_RAM (64 KB BRAM)
+                              320x180 RGB332 pixels (1 byte per pixel).
+  0x8001_0000               : BUTTONS (BTN0..BTN2)
+  0x8001_0004               : TIMER_MS (32-bit hardware millisecond counter)
+
+
+4. CACHE + DDR3 BRIDGE (AXI4_Master.vhd)
+----------------------------------------
+- Why xsdb runs ps7_init: DDR3 is wired to the Zynq ARM PS. ps7_init wakes up
+  the DDR3 controller and opens the S_AXI_HP0 bridge to the FPGA fabric.
+- 4-word Line Buffers (ibuf / dbuf): Sequential instructions and loads hit in
+  0 stall cycles (full 73.75 MHz speed).
+- 16 KB I-Cache + 16 KB D-Cache (BRAM): Cache hits load a 16-byte line into
+  the buffer in 1 cycle.
+- Cache Miss: Fetches 4 words at once via a 4-beat AXI4 INCR burst from DDR3.
+- Stores: Write-through to DDR3 and invalidate the matching D-Cache line so
+  reads never see stale data.
+
+
+5. GRAPHICS & BOOT FLOW (HDMI_Controller.vhd)
+---------------------------------------------
+1. Load DDR3 via xsdb (dow -data ... 0x10000000 and 0x11000000) and press BTN3.
+2. CPU resets to PC = 0x0000_0000, runs the 2-instruction stub in imem.mem,
+   and jumps straight to 0x1000_0000 in DDR3.
+3. Software runs (DOOM renders 3D frames in C, or Bad Apple!! decodes
+   Delta-RLE frames) and writes RGB332 pixels to 0x8000_0000.
+4. Independently in hardware, HDMI_Controller continuously reads
+   Framebuffer_RAM on its dual-port BRAM, scales each 320x180 pixel 4x to
+   1280x720, and encodes it to differential TMDS HDMI at 73.75 MHz pixel clock
+   (368.75 MHz serial clock).

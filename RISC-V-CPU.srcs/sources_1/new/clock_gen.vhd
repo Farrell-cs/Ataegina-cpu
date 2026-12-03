@@ -10,7 +10,7 @@ entity clock_gen is
         CLK_DIVIDE   : integer := 5;
         CLKOUT0_DIV  : integer := 4;  -- 368.75 MHz (5x serial DDR clock for 720p)
         CLKOUT1_DIV  : integer := 20; -- 73.75 MHz  (1x pixel clock for 720p)
-        CLKOUT2_DIV  : integer := 20  -- 73.75 MHz  (5-stage pipelined CPU clock)
+        CLKOUT2_DIV  : integer := 19  -- 77.63 MHz  (5-stage pipelined CPU clock)
     );
     port(
         clk_i      : in  std_logic;

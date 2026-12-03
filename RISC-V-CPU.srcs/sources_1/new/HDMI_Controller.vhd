@@ -49,7 +49,7 @@ begin
             CLK_DIVIDE   => 5,
             CLKOUT0_DIV  => 4,
             CLKOUT1_DIV  => 20,
-            CLKOUT2_DIV  => 20
+            CLKOUT2_DIV  => 19
         )
         port map (
             clk_i    => clk_125mhz,
