@@ -4,7 +4,7 @@ use IEEE.NUMERIC_STD.ALL;
 
 entity UART_Program_Loader is
     generic(
-        CLK_FREQ_HZ : integer := 77631579;
+        CLK_FREQ_HZ : integer := 73750000;
         BAUD_RATE   : integer := 115200
     );
     port(

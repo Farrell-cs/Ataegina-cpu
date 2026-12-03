@@ -187,7 +187,7 @@ architecture Structural of CPU_Top is
     signal wb_reg_write_eff   : std_logic;
 
     -- Peripherals / Board I/O
-    signal ms_prescaler  : integer range 0 to 77631 := 0;
+    signal ms_prescaler  : integer range 0 to 73749 := 0;
     signal ms_counter    : unsigned(31 downto 0) := (others => '0');
     signal btn_meta      : std_logic_vector(2 downto 0) := "000";
     signal btn_sync      : std_logic_vector(2 downto 0) := "000";
@@ -212,7 +212,7 @@ begin
 
     u_uart_loader: entity work.UART_Program_Loader
         generic map(
-            CLK_FREQ_HZ => 77631579,
+            CLK_FREQ_HZ => 73750000,
             BAUD_RATE   => 115200
         )
         port map(
@@ -577,7 +577,7 @@ begin
             if cpu_rst = '1' then
                 ms_prescaler <= 0;
                 ms_counter   <= (others => '0');
-            elsif ms_prescaler = 77631 then
+            elsif ms_prescaler = 73749 then
                 ms_prescaler <= 0;
                 ms_counter   <= ms_counter + 1;
             else

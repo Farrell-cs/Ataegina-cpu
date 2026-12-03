@@ -1,9 +1,13 @@
 #include <stdint.h>
+#include "keyboard.h"
 
 #define VRAM       ((volatile uint8_t *)0x80000000)
 #define BUTTONS    (*(volatile uint32_t *)0x80010000)
 #define TIMER_MS   (*(volatile uint32_t *)0x80010004)
-#define VIDEO_BASE ((const uint8_t *)0x11000000)
+#ifndef VIDEO_BASE_ADDR
+#define VIDEO_BASE_ADDR 0x11000000U
+#endif
+#define VIDEO_BASE ((const uint8_t *)VIDEO_BASE_ADDR)
 
 #define SCREEN_W   320
 #define SCREEN_H   180
@@ -79,11 +83,17 @@ int main(void) {
             next_frame_time += frame_ms;
             while ((int32_t)(TIMER_MS - next_frame_time) < 0) {
                 uint32_t b = BUTTONS & 0x7U;
-                /* BTN0: toggle pause */
+                uint32_t k = kbd_read();
+                if (k & KBD_HOME) {
+                    kbd_return_home();
+                }
+                if (k & KBD_USE)   b |= 0x1U;
+                if (k & KBD_RESET) b |= 0x2U;
+                /* BTN0 / Space: toggle pause */
                 if ((b & 0x1U) && !(prev_btn & 0x1U)) {
                     paused = !paused;
                 }
-                /* BTN1: restart from frame 0 */
+                /* BTN1 / R: restart from frame 0 */
                 if ((b & 0x2U) && !(prev_btn & 0x2U)) {
                     f = num_frames;
                     break;

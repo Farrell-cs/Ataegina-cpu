@@ -1,10 +1,15 @@
 #include <stdint.h>
+#include "common/keyboard.h"
 
 #define VRAM       ((volatile uint8_t*)0x80000000)
 #define BUTTONS    (*(volatile uint32_t*)0x80010000)
 
+#ifndef SCREEN_W
 #define SCREEN_W   160
+#endif
+#ifndef SCREEN_H
 #define SCREEN_H   90
+#endif
 
 #define COLOR_BLACK 0x00
 #define COLOR_WHITE 0xFF
@@ -43,8 +48,9 @@ void clear_screen(uint8_t color) {
     }
 }
 
-void delay(volatile int count) {
+void delay(int count) {
     while (count > 0) {
+        __asm__ volatile ("");
         count--;
     }
 }
@@ -148,7 +154,11 @@ int main(void) {
 
     while (1) {
         uint32_t btn = BUTTONS;
-        if (btn & 0x04) {
+        uint32_t k = kbd_read();
+        if (k & KBD_HOME) {
+            kbd_return_home();
+        }
+        if ((btn & 0x04) || (k & (KBD_RESET | KBD_USE))) {
             score[0] = 0;
             score[1] = 0;
             init_game();
@@ -158,8 +168,8 @@ int main(void) {
             old_p1_y   = paddle[1].y;
             continue;
         }
-        if (btn & 0x01) move_paddle(1);
-        if (btn & 0x02) move_paddle(0);
+        if ((btn & 0x01) || (k & KBD_UP))   move_paddle(1);
+        if ((btn & 0x02) || (k & KBD_DOWN)) move_paddle(0);
 
         move_paddle_ai();
         move_ball();
@@ -187,8 +197,8 @@ int main(void) {
 #ifdef SIM_FAST
         delay(1200);
 #else
-        // ~30 updates/sec at 36.875 MHz (inlined 2 cycles/iter -> ~1.23M cycles = 33.4 ms)
-        delay(615000);
+        // ~30 updates/sec at 77.63 MHz (register loop ~4 cycles/iter -> ~2.6M cycles = ~33.5 ms)
+        delay(650000);
 #endif
     }
 

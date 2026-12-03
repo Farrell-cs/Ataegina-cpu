@@ -1239,6 +1239,9 @@
           "PCW_PCAP_PERIPHERAL_FREQMHZ": {
             "value": "200"
           },
+          "PCW_PERIPHERAL_BOARD_PRESET": {
+            "value": "part0"
+          },
           "PCW_PJTAG_PERIPHERAL_ENABLE": {
             "value": "0"
           },
