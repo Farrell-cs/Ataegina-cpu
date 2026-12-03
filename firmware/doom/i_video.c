@@ -320,6 +320,10 @@ void I_UpdateNoBlit (void)
 
 void I_FinishUpdate (void)
 {
+#ifdef RISCV_DIRECT_RGB332
+    DG_DrawFrame();
+    return;
+#endif
     int y;
     int x_offset, y_offset, x_offset_end;
     unsigned char *line_in, *line_out;
@@ -410,6 +414,10 @@ void I_SetPalette (byte* palette)
         colors[i].r = gammatable[usegamma][*palette++];
         colors[i].g = gammatable[usegamma][*palette++];
         colors[i].b = gammatable[usegamma][*palette++];
+#ifdef RISCV_DIRECT_RGB332
+        extern uint8_t riscv_palette_rgb332[256];
+        riscv_palette_rgb332[i] = (uint8_t)((colors[i].r & 0xE0U) | ((colors[i].g & 0xE0U) >> 3) | ((colors[i].b >> 6) & 0x03U));
+#endif
     }
 
 #ifdef CMAP256

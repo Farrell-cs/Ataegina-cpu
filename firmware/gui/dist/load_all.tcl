@@ -10,5 +10,9 @@ dow -data firmware/gui/dist/bad_apple.bin  0x10800000
 dow -data firmware/gui/dist/doom.bin       0x12000000
 
 # Game Assets
-# dow -data firmware/doom/doom1.wad 0x11000000   ;# Place doom1.wad here to enable DOOM
-# dow -data firmware/bad_apple/bad_apple.bapp 0x13000000 ;# Encode video to enable Bad Apple
+dow -data firmware/doom/doom1.wad 0x11000000
+dow -data firmware/bad_apple/bad_apple.bapp 0x13000000
+
+# Start ARM PS UART1 -> DDR3 Keyboard Bridge (single micro-USB cable)
+dow firmware/gui/dist/ps_kbd.elf
+con

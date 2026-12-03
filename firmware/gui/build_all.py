@@ -4,16 +4,22 @@ and generate an xsdb TCL script (load_all.tcl) to load everything in one command
 """
 
 import argparse
+import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 GUI_DIR = Path(__file__).resolve().parent
 FW_DIR = GUI_DIR.parent
 DOOM_DIR = FW_DIR / "doom"
 BAPP_DIR = FW_DIR / "bad_apple"
+PS_KBD_DIR = FW_DIR / "ps_kbd"
 DIST_DIR = GUI_DIR / "dist"
 LD_DIR = DIST_DIR / "ld"
+
+sys.path.insert(0, str(PS_KBD_DIR))
+from build_ps_kbd import build_ps_kbd  # noqa: E402
 
 DEFAULT_GCC = r"C:\AMDDesignTools\2026.1\gnu\riscv\nt\bin\riscv64-unknown-elf-gcc.exe"
 DEFAULT_OBJCOPY = r"C:\AMDDesignTools\2026.1\gnu\riscv\nt\bin\riscv64-unknown-elf-objcopy.exe"
@@ -104,6 +110,11 @@ def build_binary(
     elf_path = DIST_DIR / f"{name}.elf"
     bin_path = DIST_DIR / f"{name}.bin"
 
+    def rel_arg(p: str | Path) -> str:
+        return Path(os.path.relpath(Path(p).resolve(), cwd.resolve())).as_posix()
+
+    rel_sources = [rel_arg(s) if Path(s).is_absolute() else s for s in sources]
+
     cmd = [
         gcc,
         "-march=rv32im",
@@ -113,14 +124,14 @@ def build_binary(
         "-fdata-sections",
         "-Wl,--gc-sections",
         "-Wl,--build-id=none",
-        "-T", str(ld_script),
+        "-T", rel_arg(ld_script),
         *cflags,
-        *sources,
+        *rel_sources,
         *libs,
-        "-o", str(elf_path),
+        "-o", rel_arg(elf_path),
     ]
     subprocess.check_call(cmd, cwd=str(cwd))
-    subprocess.check_call([objcopy, "-O", "binary", str(elf_path), str(bin_path)], cwd=str(cwd))
+    subprocess.check_call([objcopy, "-O", "binary", rel_arg(elf_path), rel_arg(bin_path)], cwd=str(cwd))
     size_kb = bin_path.stat().st_size / 1024.0
     print(f"  [OK] {name:12s} @ 0x{origin:08X} ({size_kb:6.1f} KB)")
     return bin_path
@@ -137,7 +148,7 @@ def main():
     DIST_DIR.mkdir(parents=True, exist_ok=True)
 
     crt0 = str(GUI_DIR / "crt0_gui.s")
-    bare_cflags = ["-ffreestanding", "-fno-builtin", "-nostdlib"]
+    bare_cflags = ["-ffreestanding", "-fno-builtin", "-nostdlib", "-DUSE_DDR_KEYBOARD"]
     sim_flag = ["-DSIM_FAST"] if args.sim_fast else []
 
     mode_str = " (SIM_FAST)" if args.sim_fast else " (FPGA hardware timings)"
@@ -147,7 +158,7 @@ def main():
     build_binary(
         gcc, objcopy, "gui", 0x10000000, "2M",
         [crt0, str(GUI_DIR / "gfx.c"), str(GUI_DIR / "main.c")],
-        [*bare_cflags, *sim_flag],
+        [*bare_cflags, "-I../common", *sim_flag],
         ["-lgcc"],
         GUI_DIR,
     )
@@ -186,7 +197,7 @@ def main():
     build_binary(
         gcc, objcopy, "bad_apple", 0x10800000, "2M",
         [crt0, str(BAPP_DIR / "bad_apple.c")],
-        [*bare_cflags, "-DVIDEO_BASE_ADDR=0x13000000U"],
+        [*bare_cflags, "-I../common", "-DVIDEO_BASE_ADDR=0x13000000U"],
         ["-lgcc"],
         BAPP_DIR,
     )
@@ -200,14 +211,22 @@ def main():
         gcc, objcopy, "doom", 0x12000000, "16M",
         [str(DOOM_DIR / "crt0_ddr.s"), *doom_c_files],
         [
+            "-O3",
+            "-flto",
+            "-DRISCV_DIRECT_RGB332",
             "-DDOOMGENERIC_RESX=320",
             "-DDOOMGENERIC_RESY=200",
             "-DFORCE_SOFTWARE_RENDERER",
+            "-DUSE_DDR_KEYBOARD",
+            "-I../common",
             "-nostartfiles",
         ],
         ["-lc", "-lm", "-lgcc"],
         DOOM_DIR,
     )
+
+    # 7. Zynq ARM PS UART1 -> DDR3 Keyboard Bridge (0x00100000)
+    ps_kbd_elf = build_ps_kbd(DIST_DIR / "ps_kbd.elf")
 
     # Generate xsdb load script
     repo_root = FW_DIR.parent
@@ -242,7 +261,13 @@ def main():
     else:
         tcl_lines.append("# dow -data firmware/bad_apple/bad_apple.bapp 0x13000000 ;# Encode video to enable Bad Apple")
 
-    tcl_lines.append("")
+    tcl_lines.extend([
+        "",
+        "# Start ARM PS UART1 -> DDR3 Keyboard Bridge (single micro-USB cable)",
+        f"dow {rel(ps_kbd_elf)}",
+        "con",
+        "",
+    ])
     tcl_path = DIST_DIR / "load_all.tcl"
     tcl_path.write_text("\n".join(tcl_lines), encoding="ascii")
 

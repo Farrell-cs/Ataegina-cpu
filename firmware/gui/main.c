@@ -1,5 +1,6 @@
 #include <stdint.h>
 #include "gfx.h"
+#include "keyboard.h"
 
 /* DDR3 Cartridge Slot Map */
 #define SLOT_PONG       0x10200000U
@@ -153,10 +154,19 @@ static void draw_static_chrome(void) {
     gfx_draw_text_centered(
         SCREEN_W / 2,
         BOT_BAR_Y + 7,
-        "BTN0:<  BTN1:>  BTN2:PLAY  BTN3:HOME",
+        "A/BTN0:<  D/BTN1:>  ENT/BTN2:PLAY  BKSP:HOME",
         COL_TEXT_SUB,
         1
     );
+}
+
+static void draw_kbd_badge(int connected) {
+    if (connected) {
+        gfx_fill_rounded_rect(SCREEN_W - 68, 5, 20, 10, RGB332(0, 2, 0));
+        gfx_draw_text(SCREEN_W - 64, 6, "KB", COL_GREEN, 1);
+    } else {
+        gfx_fill_rect(SCREEN_W - 68, 5, 20, 10, COL_BAR);
+    }
 }
 
 static void draw_selection_ring(int pulse_hi) {
@@ -240,12 +250,22 @@ static void launch_game(const GameEntry *g) {
     /* Should never return, but if a game does, reboot Home OS cleanly */
 }
 
+static uint32_t poll_gui_nav(void) {
+    uint32_t nav = BUTTONS & 0x7U;
+    uint32_t k = kbd_read();
+    if (k & KBD_LEFT)                  nav |= 0x1U;
+    if (k & KBD_RIGHT)                 nav |= 0x2U;
+    if (k & (KBD_ENTER | KBD_USE))     nav |= 0x4U;
+    return nav;
+}
+
 int main(void) {
     int selected = 0;
     int pulse_hi = 1;
     uint32_t last_pulse_ms = TIMER_MS;
     uint32_t last_sec = 0xFFFFFFFFU;
-    uint32_t prev_btn = BUTTONS & 0x7U;
+    int last_kbd_conn = -1;
+    uint32_t prev_btn = poll_gui_nav();
 
     draw_static_chrome();
     draw_carousel(selected, pulse_hi);
@@ -253,11 +273,16 @@ int main(void) {
     while (1) {
         uint32_t now = TIMER_MS;
 
-        /* Update uptime clock once per second */
+        /* Update uptime clock + KB indicator once per second */
         uint32_t sec = now / 1000U;
         if (sec != last_sec) {
             last_sec = sec;
             draw_top_bar_clock(sec);
+            int kbd_conn = kbd_is_connected();
+            if (kbd_conn != last_kbd_conn) {
+                last_kbd_conn = kbd_conn;
+                draw_kbd_badge(kbd_conn);
+            }
         }
 
         /* Pulse active selection border */
@@ -267,31 +292,32 @@ int main(void) {
             draw_selection_ring(pulse_hi);
         }
 
-        /* Edge-triggered button polling with simple debounce */
-        uint32_t btn = BUTTONS & 0x7U;
+        /* Edge-triggered button + keyboard polling with simple debounce */
+        uint32_t btn = poll_gui_nav();
         uint32_t pressed = btn & ~prev_btn;
         prev_btn = btn;
 
         if (pressed & 0x1U) {
-            /* BTN0: Previous game */
+            /* BTN0 / A / Left: Previous game */
             selected = (selected - 1 + NUM_GAMES) % NUM_GAMES;
             pulse_hi = 1;
             last_pulse_ms = TIMER_MS;
             draw_carousel(selected, pulse_hi);
             if (DEBOUNCE_MS) delay_ms(DEBOUNCE_MS);
         } else if (pressed & 0x2U) {
-            /* BTN1: Next game */
+            /* BTN1 / D / Right: Next game */
             selected = (selected + 1) % NUM_GAMES;
             pulse_hi = 1;
             last_pulse_ms = TIMER_MS;
             draw_carousel(selected, pulse_hi);
             if (DEBOUNCE_MS) delay_ms(DEBOUNCE_MS);
         } else if (pressed & 0x4U) {
-            /* BTN2: Launch selected game */
+            /* BTN2 / Enter / Space: Launch selected game */
             if (slot_is_ready(&GAMES[selected])) {
                 launch_game(&GAMES[selected]);
                 /* If a game ever returns, redraw Home OS */
                 draw_static_chrome();
+                last_kbd_conn = -1;
                 draw_carousel(selected, pulse_hi);
             } else {
                 show_toast("SLOT EMPTY - LOAD VIA XSDB", RGB332(3, 0, 0), COL_WHITE, TOAST_MS);
