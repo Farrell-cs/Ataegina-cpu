@@ -1,6 +1,7 @@
 #include <stdint.h>
 #include "gfx.h"
 #include "keyboard.h"
+#include "audio_pcm.h"
 
 /* DDR3 Cartridge Slot Map */
 #define SLOT_PONG       0x10200000U
@@ -135,7 +136,7 @@ static int slot_is_ready(const GameEntry *g) {
 static void delay_ms(uint32_t ms) {
     uint32_t start = TIMER_MS;
     while ((uint32_t)(TIMER_MS - start) < ms) {
-        /* busy wait */
+        audio_pcm_sfx_update();
     }
 }
 
@@ -188,6 +189,32 @@ static void draw_kbd_badge(int connected) {
     } else {
         gfx_fill_rect(SCREEN_W - 68, 5, 20, 10, COL_BAR);
     }
+}
+
+static void draw_vol_badge(uint8_t vol) {
+    char buf[9];
+    uint32_t pct = ((uint32_t)vol * 100U + 127U) / 255U;
+    buf[0] = 'V';
+    buf[1] = 'O';
+    buf[2] = 'L';
+    buf[3] = ':';
+    if (pct >= 100U) {
+        buf[4] = '1';
+        buf[5] = '0';
+        buf[6] = '0';
+    } else {
+        buf[4] = (pct >= 10U) ? (char)('0' + (pct / 10U)) : ' ';
+        buf[5] = (char)('0' + (pct % 10U));
+        buf[6] = '%';
+        buf[7] = '\0';
+        gfx_fill_rect(192, 5, 56, 10, COL_BAR);
+        gfx_draw_text(196, 6, buf, (pct == 0U) ? COL_AMBER : COL_TEXT_SUB, 1);
+        return;
+    }
+    buf[7] = '%';
+    buf[8] = '\0';
+    gfx_fill_rect(192, 5, 56, 10, COL_BAR);
+    gfx_draw_text(196, 6, buf, COL_TEXT_SUB, 1);
 }
 
 static void draw_selection_ring(int pulse_hi) {
@@ -257,11 +284,13 @@ static void show_toast(const char *msg, uint8_t bg_col, uint8_t fg_col, uint32_t
 }
 
 static void launch_game(const GameEntry *g) {
+    audio_pcm_sfx_trigger(523U, 1046U, 140U, 10000, 0);
     gfx_clear(COL_BLACK);
     gfx_draw_rounded_outline(70, 56, SCREEN_W - 140, 68, 2, COL_CYAN_HI);
     gfx_draw_text_centered(SCREEN_W / 2, 72, "LAUNCHING", COL_TEXT_SUB, 1);
     gfx_draw_text_centered(SCREEN_W / 2, 88, g->title, COL_WHITE, 2);
     delay_ms(LAUNCH_SPLASH_MS);
+    audio_pcm_disable();
     gfx_clear(COL_BLACK);
 
     /* Jump directly to the game's DDR3 _start entry point */
@@ -287,11 +316,15 @@ int main(void) {
     uint32_t last_sec = 0xFFFFFFFFU;
     int last_kbd_conn = -1;
     uint32_t prev_btn = poll_gui_nav();
+    uint32_t prev_k = kbd_read();
 
+    audio_pcm_disable();
     draw_static_chrome();
+    draw_vol_badge(audio_pcm_get_volume());
     draw_carousel(selected, pulse_hi);
 
     while (1) {
+        audio_pcm_sfx_update();
         uint32_t now = TIMER_MS;
 
         /* Update uptime clock + KB indicator once per second */
@@ -318,8 +351,21 @@ int main(void) {
         uint32_t pressed = btn & ~prev_btn;
         prev_btn = btn;
 
+        uint32_t k = kbd_read();
+        uint32_t k_pressed = k & ~prev_k;
+        prev_k = k;
+
+        if (k_pressed & KBD_UP) {
+            draw_vol_badge(audio_pcm_volume_up(16U));
+            audio_pcm_sfx_trigger(784U, 988U, 25U, 6000, 0);
+        } else if (k_pressed & KBD_DOWN) {
+            draw_vol_badge(audio_pcm_volume_down(16U));
+            audio_pcm_sfx_trigger(659U, 523U, 25U, 6000, 0);
+        }
+
         if (pressed & 0x1U) {
             /* BTN0 / A / Left: Previous game */
+            audio_pcm_sfx_trigger(880U, 1175U, 40U, 8000, 0);
             selected = (selected - 1 + NUM_GAMES) % NUM_GAMES;
             pulse_hi = 1;
             last_pulse_ms = TIMER_MS;
@@ -327,6 +373,7 @@ int main(void) {
             if (DEBOUNCE_MS) delay_ms(DEBOUNCE_MS);
         } else if (pressed & 0x2U) {
             /* BTN1 / D / Right: Next game */
+            audio_pcm_sfx_trigger(880U, 1175U, 40U, 8000, 0);
             selected = (selected + 1) % NUM_GAMES;
             pulse_hi = 1;
             last_pulse_ms = TIMER_MS;
@@ -336,11 +383,14 @@ int main(void) {
             /* BTN2 / Enter / Space: Launch selected game */
             if (slot_is_ready(&GAMES[selected])) {
                 launch_game(&GAMES[selected]);
-                /* If a game ever returns, redraw Home OS */
+                /* If a game ever returns, restore menu audio and redraw Home OS */
+                audio_pcm_disable();
                 draw_static_chrome();
+                draw_vol_badge(audio_pcm_get_volume());
                 last_kbd_conn = -1;
                 draw_carousel(selected, pulse_hi);
             } else {
+                audio_pcm_sfx_trigger(220U, 165U, 120U, 9000, 0);
                 show_toast("SLOT EMPTY - LOAD VIA XSDB", RGB332(3, 0, 0), COL_WHITE, TOAST_MS);
                 draw_carousel(selected, pulse_hi);
             }

@@ -770,8 +770,13 @@ struct gb_s
 	struct count_s counter;
 
 	/* TODO: Allow implementation to allocate WRAM, VRAM and Frame Buffer. */
+#ifdef WALNUT_GB_EXTERNAL_RAM
+	uint8_t *wram;
+	uint8_t *vram;
+#else
 	uint8_t wram[WRAM_SIZE];
 	uint8_t vram[VRAM_SIZE];
+#endif
 	uint8_t oam[OAM_SIZE];
 	uint8_t hram_io[HRAM_IO_SIZE];
 
@@ -931,7 +936,11 @@ uint16_t __gb_read16(struct gb_s *gb, uint16_t addr)
         case 0x1:
         case 0x2:
         case 0x3:
+#ifdef WALNUT_GB_DIRECT_ROM_READ16
+            return WALNUT_GB_DIRECT_ROM_READ16(addr);
+#else
             return gb->gb_rom_read_16bit(gb, addr);
+#endif
 
         // --- Switchable ROM banks (0x4000–0x7FFF)
         case 0x4:
@@ -940,7 +949,11 @@ uint16_t __gb_read16(struct gb_s *gb, uint16_t addr)
         case 0x7:
         {
             uint32_t bank_offset = (gb->selected_rom_bank - 1) * ROM_BANK_SIZE;
+#ifdef WALNUT_GB_DIRECT_ROM_READ16
+            return WALNUT_GB_DIRECT_ROM_READ16(addr + bank_offset);
+#else
             return gb->gb_rom_read_16bit(gb, addr + bank_offset);
+#endif
         }
 
         // --- VRAM (0x8000–0x9FFF)
@@ -1062,7 +1075,11 @@ uint16_t __gb_read16(struct gb_s *gb, uint16_t addr)
         case 0x1:
         case 0x2:
         case 0x3:
+#ifdef WALNUT_GB_DIRECT_ROM_READ16
+            return WALNUT_GB_DIRECT_ROM_READ16(addr);
+#else
             return gb->gb_rom_read_16bit(gb,addr);
+#endif
 
         // --- Switchable ROM banks (0x4000–0x7FFF)
         case 0x4:
@@ -1071,7 +1088,11 @@ uint16_t __gb_read16(struct gb_s *gb, uint16_t addr)
         case 0x7:
         {
             uint32_t bank_offset = (gb->selected_rom_bank - 1) * ROM_BANK_SIZE;
+#ifdef WALNUT_GB_DIRECT_ROM_READ16
+            return WALNUT_GB_DIRECT_ROM_READ16(addr + bank_offset);
+#else
             return gb->gb_rom_read_16bit(gb,addr + bank_offset);
+#endif
         }
 
         // --- VRAM (0x8000–0x9FFF)
@@ -1214,7 +1235,11 @@ uint32_t __gb_read32(struct gb_s *gb, uint16_t addr)
         case 0x1:
         case 0x2:
         case 0x3:
+#ifdef WALNUT_GB_DIRECT_ROM_READ32
+            return WALNUT_GB_DIRECT_ROM_READ32(addr);
+#else
             return gb->gb_rom_read_32bit(gb, addr);
+#endif
 
         // --- Switchable ROM banks
         case 0x4:
@@ -1223,7 +1248,11 @@ uint32_t __gb_read32(struct gb_s *gb, uint16_t addr)
         case 0x7:
         {
             uint32_t bank_offset = (gb->selected_rom_bank - 1) * ROM_BANK_SIZE;
+#ifdef WALNUT_GB_DIRECT_ROM_READ32
+            return WALNUT_GB_DIRECT_ROM_READ32(addr + bank_offset);
+#else
             return gb->gb_rom_read_32bit(gb, addr + bank_offset);
+#endif
         }
 
         // --- VRAM
@@ -1380,7 +1409,11 @@ uint32_t __gb_read32(struct gb_s *gb, uint16_t addr)
         case 0x1:
         case 0x2:
         case 0x3:
+#ifdef WALNUT_GB_DIRECT_ROM_READ32
+            return WALNUT_GB_DIRECT_ROM_READ32(addr);
+#else
             return gb->gb_rom_read_32bit(gb,addr);
+#endif
 
         // --- Switchable ROM banks (0x4000–0x7FFF)
         case 0x4:
@@ -1389,7 +1422,11 @@ uint32_t __gb_read32(struct gb_s *gb, uint16_t addr)
         case 0x7:
         {
             uint32_t bank_offset = (gb->selected_rom_bank - 1) * ROM_BANK_SIZE;
+#ifdef WALNUT_GB_DIRECT_ROM_READ32
+            return WALNUT_GB_DIRECT_ROM_READ32(addr + bank_offset);
+#else
             return gb->gb_rom_read_32bit(gb,addr + bank_offset);
+#endif
         }
 
         // --- VRAM (0x8000–0x9FFF)
@@ -1524,17 +1561,30 @@ uint8_t __gb_read(struct gb_s *gb, uint16_t addr)
 	case 0x1:
 	case 0x2:
 	case 0x3:
+#ifdef WALNUT_GB_DIRECT_ROM_READ
+		return WALNUT_GB_DIRECT_ROM_READ(addr);
+#else
 		return gb->gb_rom_read(gb, addr);
+#endif
 
 	case 0x4:
 	case 0x5:
 	case 0x6:
 	case 0x7:
 		if(gb->mbc == 1 && gb->cart_mode_select)
+#ifdef WALNUT_GB_DIRECT_ROM_READ
+			return WALNUT_GB_DIRECT_ROM_READ(
+					       addr + ((gb->selected_rom_bank & 0x1F) - 1) * ROM_BANK_SIZE);
+#else
 			return gb->gb_rom_read(gb,
 					       addr + ((gb->selected_rom_bank & 0x1F) - 1) * ROM_BANK_SIZE);
+#endif
 		else
+#ifdef WALNUT_GB_DIRECT_ROM_READ
+			return WALNUT_GB_DIRECT_ROM_READ(addr + (gb->selected_rom_bank - 1) * ROM_BANK_SIZE);
+#else
 			return gb->gb_rom_read(gb, addr + (gb->selected_rom_bank - 1) * ROM_BANK_SIZE);
+#endif
 
 	case 0x8:
 	case 0x9:

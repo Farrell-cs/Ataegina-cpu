@@ -1,5 +1,6 @@
 #include <stdint.h>
 #include "common/keyboard.h"
+#include "common/audio_pcm.h"
 
 #define VRAM     ((volatile uint8_t*)0x80000000)
 #define BUTTONS  (*(volatile uint32_t*)0x80010000)
@@ -52,6 +53,9 @@ static void render_frame(fix16_t pos_x, fix16_t pos_y,
                          fix16_t dir_x, fix16_t dir_y,
                          fix16_t plane_x, fix16_t plane_y) {
     for (int x = 0; x < SCREEN_W; x++) {
+        if ((x & 63) == 0) {
+            audio_pcm_sfx_update();
+        }
         // camera_x in [-1.0, +1.0] in Q16.16: (2 * x / SCREEN_W) - 1
         fix16_t cam_x = ((x << 17) / SCREEN_W) - ONE;
 
@@ -153,23 +157,31 @@ int main(void) {
     const fix16_t cos_p = FLOAT_TO_FIX(0.99875);
     const fix16_t sin_p = FLOAT_TO_FIX(0.04998);
     const fix16_t move_spd = FLOAT_TO_FIX(0.08);
+    int step_frames = 0;
+    int bump_cd     = 0;
+
+    audio_pcm_disable();
 
     while (1) {
+        audio_pcm_sfx_update();
         render_frame(pos_x, pos_y, dir_x, dir_y, plane_x, plane_y);
 
         uint32_t b = BUTTONS;
         uint32_t k = kbd_read();
 
         if (k & KBD_HOME) {
+            audio_pcm_disable();
             kbd_return_home();
         }
         if (k & KBD_RESET) {
-            pos_x   = FLOAT_TO_FIX(1.5);
-            pos_y   = FLOAT_TO_FIX(1.5);
-            dir_x   = FLOAT_TO_FIX(0.866);
-            dir_y   = FLOAT_TO_FIX(0.500);
-            plane_x = FLOAT_TO_FIX(-0.330);
-            plane_y = FLOAT_TO_FIX(0.571);
+            pos_x       = FLOAT_TO_FIX(1.5);
+            pos_y       = FLOAT_TO_FIX(1.5);
+            dir_x       = FLOAT_TO_FIX(0.866);
+            dir_y       = FLOAT_TO_FIX(0.500);
+            plane_x     = FLOAT_TO_FIX(-0.330);
+            plane_y     = FLOAT_TO_FIX(0.571);
+            step_frames = 0;
+            bump_cd     = 0;
             continue;
         }
         if ((b & 0x1) || (k & KBD_LEFT)) { // Turn left
@@ -178,29 +190,56 @@ int main(void) {
         if ((b & 0x4) || (k & KBD_RIGHT)) { // Turn right
             rotate(&dir_x, &dir_y, &plane_x, &plane_y, cos_p, sin_p);
         }
+
+        fix16_t old_x = pos_x;
+        fix16_t old_y = pos_y;
+        int move_try  = 0;
+
         if ((b & 0x2) || (k & KBD_UP)) { // Move forward with wall collision
+            move_try = 1;
             fix16_t nx = pos_x + fix_mul(dir_x, move_spd);
             fix16_t ny = pos_y + fix_mul(dir_y, move_spd);
             if (world_map[pos_y >> 16][nx >> 16] == 0) pos_x = nx;
             if (world_map[ny >> 16][pos_x >> 16] == 0) pos_y = ny;
         }
         if (k & KBD_DOWN) { // Move backward
+            move_try = 1;
             fix16_t nx = pos_x - fix_mul(dir_x, move_spd);
             fix16_t ny = pos_y - fix_mul(dir_y, move_spd);
             if (world_map[pos_y >> 16][nx >> 16] == 0) pos_x = nx;
             if (world_map[ny >> 16][pos_x >> 16] == 0) pos_y = ny;
         }
         if (k & KBD_STRAFE_L) { // Strafe left (perpendicular to dir)
+            move_try = 1;
             fix16_t nx = pos_x + fix_mul(dir_y, move_spd);
             fix16_t ny = pos_y - fix_mul(dir_x, move_spd);
             if (world_map[pos_y >> 16][nx >> 16] == 0) pos_x = nx;
             if (world_map[ny >> 16][pos_x >> 16] == 0) pos_y = ny;
         }
         if (k & KBD_STRAFE_R) { // Strafe right
+            move_try = 1;
             fix16_t nx = pos_x - fix_mul(dir_y, move_spd);
             fix16_t ny = pos_y + fix_mul(dir_x, move_spd);
             if (world_map[pos_y >> 16][nx >> 16] == 0) pos_x = nx;
             if (world_map[ny >> 16][pos_x >> 16] == 0) pos_y = ny;
+        }
+
+        if (bump_cd > 0) {
+            bump_cd--;
+        }
+        if (move_try) {
+            if (pos_x != old_x || pos_y != old_y) {
+                step_frames++;
+                if (step_frames >= 6) {
+                    step_frames = 0;
+                    audio_pcm_sfx_trigger(220U, 140U, 28U, 5000, 1);
+                }
+            } else if (bump_cd == 0) {
+                bump_cd = 10;
+                audio_pcm_sfx_trigger(130U, 75U, 60U, 11000, 1);
+            }
+        } else {
+            step_frames = 0;
         }
     }
     return 0;

@@ -1,8 +1,10 @@
 #include <stdint.h>
 #include "common/keyboard.h"
+#include "common/audio_pcm.h"
 
 #define VRAM       ((volatile uint8_t*)0x80000000)
 #define BUTTONS    (*(volatile uint32_t*)0x80010000)
+#define TIMER_MS   (*(volatile uint32_t*)0x80010004)
 
 #ifndef SCREEN_W
 #define SCREEN_W   160
@@ -30,6 +32,40 @@ typedef struct {
 static ball_t ball;
 static paddle_t paddle[2];
 static int score[2] = {0, 0};
+
+/* Pong PCM Sound Effects State (48.0143 kHz sample rate) */
+static uint32_t sfx_phase         = 0U;
+static uint32_t sfx_inc1          = 0U;
+static uint32_t sfx_inc2          = 0U;
+static uint32_t sfx_total_samples = 1U;
+static uint32_t sfx_half_point    = 0U;
+static uint32_t sfx_samples_left  = 0U;
+static int32_t  sfx_amp           = 0;
+
+static void trigger_sfx(uint32_t freq1_hz, uint32_t freq2_hz, uint32_t dur_ms, int32_t amp) {
+    uint32_t samples = dur_ms * 48U;
+    if (samples == 0U) {
+        return;
+    }
+    sfx_phase         = 0U;
+    sfx_inc1          = freq1_hz * 89448U; /* round(2^32 / 48014.3) */
+    sfx_inc2          = freq2_hz * 89448U;
+    sfx_total_samples = samples;
+    sfx_half_point    = samples >> 1;
+    sfx_samples_left  = samples;
+    sfx_amp           = amp;
+}
+
+static int16_t sfx_next_sample(void) {
+    if (sfx_samples_left == 0U) {
+        return 0;
+    }
+    uint32_t inc = (sfx_samples_left > sfx_half_point) ? sfx_inc1 : sfx_inc2;
+    sfx_phase += inc;
+    sfx_samples_left--;
+    int32_t env = (sfx_amp * (int32_t)sfx_samples_left) / (int32_t)sfx_total_samples;
+    return (sfx_phase & 0x80000000U) ? (int16_t)(-env) : (int16_t)env;
+}
 
 void draw_rect(int x, int y, int w, int h, uint8_t color) {
     for (int j = y; j < y + h; j++) {
@@ -103,16 +139,19 @@ static void move_ball(void) {
 
     if (ball.y <= 0 || ball.y >= SCREEN_H - ball.h) {
         ball.dy = -ball.dy;
+        trigger_sfx(660U, 440U, 45U, 9000);
     }
 
     if (ball.x < 0) {
         score[1]++;
+        trigger_sfx(523U, 784U, 180U, 12000);
         init_game();
         return;
     }
 
     if (ball.x > SCREEN_W - ball.w) {
         score[0]++;
+        trigger_sfx(311U, 196U, 180U, 12000);
         init_game();
         return;
     }
@@ -127,6 +166,12 @@ static void move_ball(void) {
 
             if (ball.dx > 0 && ball.x < 12)                 ball.x = 12;
             else if (ball.dx < 0 && ball.x > SCREEN_W - 15) ball.x = SCREEN_W - 15;
+
+            if (i == 0) {
+                trigger_sfx(520U, 520U, 60U, 11000);
+            } else {
+                trigger_sfx(780U, 780U, 60U, 11000);
+            }
         }
     }
 }
@@ -145,17 +190,28 @@ static void move_paddle(int dir) {
 }
 
 int main(void) {
+    audio_pcm_init();
     init_game();
 
     int old_ball_x = ball.x;
     int old_ball_y = ball.y;
     int old_p0_y   = paddle[0].y;
     int old_p1_y   = paddle[1].y;
+    uint32_t prev_k = 0U;
 
     while (1) {
         uint32_t btn = BUTTONS;
         uint32_t k = kbd_read();
+        uint32_t k_pressed = k & ~prev_k;
+        prev_k = k;
+        if (k_pressed & KBD_STRAFE_L) {
+            (void)audio_pcm_volume_down(16U);
+        }
+        if (k_pressed & KBD_STRAFE_R) {
+            (void)audio_pcm_volume_up(16U);
+        }
         if (k & KBD_HOME) {
+            audio_pcm_disable();
             kbd_return_home();
         }
         if ((btn & 0x04) || (k & (KBD_RESET | KBD_USE))) {
@@ -197,8 +253,13 @@ int main(void) {
 #ifdef SIM_FAST
         delay(1200);
 #else
-        // ~30 updates/sec at 77.63 MHz (register loop ~4 cycles/iter -> ~2.6M cycles = ~33.5 ms)
-        delay(650000);
+        uint32_t frame_start = TIMER_MS;
+        while ((uint32_t)(TIMER_MS - frame_start) < 33U) {
+            if (audio_pcm_half_empty()) {
+                int16_t s = sfx_next_sample();
+                audio_pcm_push_sample(s, s);
+            }
+        }
 #endif
     }
 

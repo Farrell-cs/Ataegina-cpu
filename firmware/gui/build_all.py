@@ -159,7 +159,7 @@ def main():
     # 1. Home OS (0x10000000)
     build_binary(
         gcc, objcopy, "gui", 0x10000000, "2M",
-        [crt0, str(GUI_DIR / "gfx.c"), str(GUI_DIR / "main.c")],
+        [crt0, str(GUI_DIR / "gfx.c"), str(FW_DIR / "common" / "audio_pcm.c"), str(GUI_DIR / "main.c")],
         [*bare_cflags, "-I../common", *sim_flag],
         ["-lgcc"],
         GUI_DIR,
@@ -171,8 +171,8 @@ def main():
     # 2. Pong (0x10200000, compiled for 320x180 VRAM)
     build_binary(
         gcc, objcopy, "pong", 0x10200000, "2M",
-        [crt0, str(FW_DIR / "main.c")],
-        [*bare_cflags, *sim_flag, "-DSCREEN_W=320", "-DSCREEN_H=180"],
+        [crt0, str(FW_DIR / "common" / "audio_pcm.c"), str(FW_DIR / "main.c")],
+        [*bare_cflags, "-Icommon", *sim_flag, "-DSCREEN_W=320", "-DSCREEN_H=180"],
         ["-lgcc"],
         FW_DIR,
     )
@@ -180,8 +180,8 @@ def main():
     # 3. Raycaster (0x10400000)
     build_binary(
         gcc, objcopy, "raycast", 0x10400000, "2M",
-        [crt0, str(FW_DIR / "raycast.c")],
-        bare_cflags,
+        [crt0, str(FW_DIR / "common" / "audio_pcm.c"), str(FW_DIR / "raycast.c")],
+        [*bare_cflags, "-Icommon"],
         ["-lgcc"],
         FW_DIR,
     )
@@ -207,8 +207,14 @@ def main():
     # 5b. Game Boy Color emulator (Walnut-CGB, 0x10A00000, .gbc/.gb ROM at 0x13800000)
     build_binary(
         gcc, objcopy, "gbc", 0x10A00000, "2M",
-        [crt0, str(GBC_DIR / "gbc_ui.c"), str(GBC_DIR / "gbc.c")],
-        [*bare_cflags, "-O3", "-I../common", "-DGBC_ROM_ADDR=0x13800000U"],
+        [
+            crt0,
+            str(GBC_DIR / "gbc_ui.c"),
+            str(FW_DIR / "common" / "audio_pcm.c"),
+            str(FW_DIR / "common" / "gb_apu.c"),
+            str(GBC_DIR / "gbc.c"),
+        ],
+        [*bare_cflags, "-O3", "-flto", "-I../common", "-DGBC_ROM_ADDR=0x13800000U"],
         ["-lgcc"],
         GBC_DIR,
     )
@@ -216,7 +222,13 @@ def main():
     # 5c. Game Boy Emulator (Peanut-GB, 0x10C00000, multi-ROM slots at 0x14000000+)
     build_binary(
         gcc, objcopy, "gameboy", 0x10C00000, "2M",
-        [crt0, str(GUI_DIR / "gfx.c"), str(GB_DIR / "gb_riscv.c")],
+        [
+            crt0,
+            str(GUI_DIR / "gfx.c"),
+            str(FW_DIR / "common" / "audio_pcm.c"),
+            str(FW_DIR / "common" / "gb_apu.c"),
+            str(GB_DIR / "gb_riscv.c"),
+        ],
         ["-O3", "-flto", *bare_cflags, "-I../common", "-I../gui"],
         ["-lgcc"],
         GB_DIR,
@@ -229,10 +241,11 @@ def main():
     )
     build_binary(
         gcc, objcopy, "doom", 0x12000000, "16M",
-        [str(DOOM_DIR / "crt0_ddr.s"), *doom_c_files],
+        [str(DOOM_DIR / "crt0_ddr.s"), str(FW_DIR / "common" / "audio_pcm.c"), *doom_c_files],
         [
             "-O3",
             "-flto",
+            "-DFEATURE_SOUND",
             "-DRISCV_DIRECT_RGB332",
             "-DDOOMGENERIC_RESX=320",
             "-DDOOMGENERIC_RESY=200",

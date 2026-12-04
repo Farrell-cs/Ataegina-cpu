@@ -12,7 +12,7 @@ dow -data firmware/gui/dist/gameboy.bin    0x10C00000
 dow -data firmware/gui/dist/doom.bin       0x12000000
 
 # Game Assets
-dow -data firmware/doom/doom1.wad 0x11000000
+# dow -data firmware/doom/doom1.wad 0x11000000   ;# Place doom1.wad here to enable DOOM
 dow -data firmware/bad_apple/bad_apple.bapp 0x13000000
 # dow -data firmware/gbc/game.gbc 0x13800000     ;# Place a .gbc or .gb ROM in firmware/gbc/
 dow -data "firmware/gameboy/Kirby's Dream Land 2 (USA, Europe) (SGB Enhanced).gb" 0x14000000

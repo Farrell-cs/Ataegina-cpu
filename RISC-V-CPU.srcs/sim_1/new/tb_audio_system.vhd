@@ -11,10 +11,18 @@ architecture sim of tb_audio_system is
 
     signal clk         : std_logic := '0';
     signal rst         : std_logic := '1';
-    signal sw_mute     : std_logic := '0';
-    signal track_sel   : std_logic_vector(1 downto 0) := "00";
-    signal mmio_mute   : std_logic := '0';
-    signal init_done_o : std_logic;
+    signal sw_mute          : std_logic := '0';
+    signal track_sel        : std_logic_vector(1 downto 0) := "00";
+    signal mmio_mute        : std_logic := '0';
+    signal pcm_mode_i       : std_logic := '0';
+    signal pcm_wr_en_i      : std_logic := '0';
+    signal pcm_wr_data_i    : std_logic_vector(31 downto 0) := (others => '0');
+    signal pcm_flush_i      : std_logic := '0';
+    signal pcm_full_o       : std_logic;
+    signal pcm_empty_o      : std_logic;
+    signal pcm_half_empty_o : std_logic;
+    signal pcm_count_o      : unsigned(10 downto 0);
+    signal init_done_o      : std_logic;
     signal ac_mclk     : std_logic;
     signal ac_bclk     : std_logic;
     signal ac_pblrc    : std_logic;
@@ -44,13 +52,21 @@ begin
             STEP_SAMPLES      => 12
         )
         port map(
-            clk         => clk,
-            rst         => rst,
-            sw_mute     => sw_mute,
-            track_sel   => track_sel,
-            mmio_mute   => mmio_mute,
-            init_done_o => init_done_o,
-            ac_mclk     => ac_mclk,
+            clk              => clk,
+            rst              => rst,
+            sw_mute          => sw_mute,
+            track_sel        => track_sel,
+            mmio_mute        => mmio_mute,
+            pcm_mode_i       => pcm_mode_i,
+            pcm_wr_en_i      => pcm_wr_en_i,
+            pcm_wr_data_i    => pcm_wr_data_i,
+            pcm_flush_i      => pcm_flush_i,
+            pcm_full_o       => pcm_full_o,
+            pcm_empty_o      => pcm_empty_o,
+            pcm_half_empty_o => pcm_half_empty_o,
+            pcm_count_o      => pcm_count_o,
+            init_done_o      => init_done_o,
+            ac_mclk          => ac_mclk,
             ac_bclk     => ac_bclk,
             ac_pblrc    => ac_pblrc,
             ac_pbdat    => ac_pbdat,
@@ -159,6 +175,24 @@ begin
         variable nonzero_cnt  : integer;
         variable l_word       : std_logic_vector(15 downto 0);
         variable r_word       : std_logic_vector(15 downto 0);
+
+        type pcm_vec_t is array (0 to 5) of std_logic_vector(31 downto 0);
+        constant PCM_TEST_SAMPLES : pcm_vec_t := (
+            0 => X"ABCD1234",
+            1 => X"7FFF8001",
+            2 => X"BABECAFE",
+            3 => X"F0F00F0F",
+            4 => X"AA5555AA",
+            5 => X"89AB7654"
+        );
+
+        procedure push_pcm_word(constant word_val : in std_logic_vector(31 downto 0)) is
+        begin
+            pcm_wr_data_i <= word_val;
+            pcm_wr_en_i   <= '1';
+            wait until rising_edge(clk);
+            pcm_wr_en_i   <= '0';
+        end procedure;
 
         -- Capture one full I2S stereo frame (16-bit Left + 16-bit Right after 1-BCLK delay)
         procedure capture_i2s_frame(
@@ -370,6 +404,130 @@ begin
             report "Audio did not resume after unmuting sw_mute"
             severity failure;
         report "PASS [Test 5]: Hardware mute toggle verified (silenced when sw_mute=1, resumed when sw_mute=0)" severity note;
+
+        -- =====================================================================
+        -- TEST 6: PCM FIFO Occupancy, Full/Empty/Half-Empty Flags & Flush
+        -- =====================================================================
+        -- Start right after falling_edge(ac_pblrc) + 5 clk cycles so sample_tick stays 0 for >1500 cycles
+        wait until falling_edge(ac_pblrc);
+        for i in 1 to 5 loop
+            wait until rising_edge(clk);
+        end loop;
+
+        pcm_flush_i <= '1';
+        wait until rising_edge(clk);
+        pcm_flush_i <= '0';
+        wait until rising_edge(clk);
+
+        assert pcm_empty_o = '1' and pcm_half_empty_o = '1' and pcm_full_o = '0' and pcm_count_o = 0
+            report "PCM FIFO flush state mismatch"
+            severity failure;
+
+        for i in 1 to 511 loop
+            push_pcm_word(std_logic_vector(to_unsigned(i, 32)));
+        end loop;
+        wait until rising_edge(clk);
+        assert pcm_empty_o = '0' and pcm_half_empty_o = '1' and pcm_full_o = '0' and pcm_count_o = 511
+            report "PCM FIFO at 511 mismatch: count=" & integer'image(to_integer(pcm_count_o))
+            severity failure;
+
+        -- 512th write crosses half-empty threshold (< 512 -> 0)
+        push_pcm_word(X"00000200");
+        wait until rising_edge(clk);
+        assert pcm_half_empty_o = '0' and pcm_count_o = 512
+            report "PCM FIFO half-empty watermark failed to clear at 512"
+            severity failure;
+
+        for i in 513 to 1024 loop
+            push_pcm_word(std_logic_vector(to_unsigned(i, 32)));
+        end loop;
+        wait until rising_edge(clk);
+        assert pcm_full_o = '1' and pcm_empty_o = '0' and pcm_half_empty_o = '0' and pcm_count_o = 1024
+            report "PCM FIFO full state mismatch: count=" & integer'image(to_integer(pcm_count_o))
+            severity failure;
+
+        -- Extra write when full must be ignored
+        push_pcm_word(X"DEADBEEF");
+        wait until rising_edge(clk);
+        assert pcm_full_o = '1' and pcm_count_o = 1024
+            report "PCM FIFO overflowed past 1024"
+            severity failure;
+
+        -- Flush resets count and pointers cleanly
+        pcm_flush_i <= '1';
+        wait until rising_edge(clk);
+        pcm_flush_i <= '0';
+        wait until rising_edge(clk);
+        assert pcm_empty_o = '1' and pcm_half_empty_o = '1' and pcm_full_o = '0' and pcm_count_o = 0
+            report "PCM FIFO failed to reset cleanly on flush"
+            severity failure;
+        report "PASS [Test 6]: PCM FIFO flags (empty/half-empty/full), ignore-on-full, and flush verified" severity note;
+
+        -- =====================================================================
+        -- TEST 7: PCM Sample Streaming (48.0143 kHz I2S bit-exact) & Underflow
+        -- =====================================================================
+        pcm_mode_i <= '1';
+        wait until falling_edge(ac_pblrc);
+        for i in 1 to 5 loop
+            wait until rising_edge(clk);
+        end loop;
+
+        for i in 0 to 5 loop
+            push_pcm_word(PCM_TEST_SAMPLES(i));
+        end loop;
+        wait until rising_edge(clk);
+        assert pcm_count_o = 6
+            report "Expected PCM occupancy = 6 before streaming, got " & integer'image(to_integer(pcm_count_o))
+            severity failure;
+
+        -- Frame F0 pops sample 0 while outputting pre-stream silence
+        capture_i2s_frame(l_word, r_word);
+        assert l_word = X"0000" and r_word = X"0000"
+            report "Expected pre-stream silence 0x0000/0x0000, got L=0x" & to_hstring(l_word) & " R=0x" & to_hstring(r_word)
+            severity failure;
+
+        -- Frames F1..F6 stream samples 0..5 bit-exactly
+        for i in 0 to 5 loop
+            capture_i2s_frame(l_word, r_word);
+            assert l_word = PCM_TEST_SAMPLES(i)(15 downto 0) and
+                   r_word = PCM_TEST_SAMPLES(i)(31 downto 16)
+                report "PCM sample " & integer'image(i) & " mismatch: expected L=0x" &
+                       to_hstring(PCM_TEST_SAMPLES(i)(15 downto 0)) & " R=0x" &
+                       to_hstring(PCM_TEST_SAMPLES(i)(31 downto 16)) & ", got L=0x" &
+                       to_hstring(l_word) & " R=0x" & to_hstring(r_word)
+                severity failure;
+        end loop;
+
+        -- Frames F7..F8 underflow cleanly to silence (0x0000 / 0x0000)
+        capture_i2s_frame(l_word, r_word);
+        assert l_word = X"0000" and r_word = X"0000" and pcm_empty_o = '1' and pcm_count_o = 0
+            report "PCM underflow did not output silence or clear occupancy"
+            severity failure;
+        capture_i2s_frame(l_word, r_word);
+        assert l_word = X"0000" and r_word = X"0000"
+            report "Sustained PCM underflow was non-zero"
+            severity failure;
+        report "PASS [Test 7]: Bit-exact 48 kHz PCM stereo streaming & silent underflow verified" severity note;
+
+        -- =====================================================================
+        -- TEST 8: Mode Switch Back to Chiptune BGM
+        -- =====================================================================
+        pcm_mode_i <= '0';
+        track_sel  <= "01";
+        capture_i2s_frame(l_word, r_word);
+        capture_i2s_frame(l_word, r_word);
+
+        nonzero_cnt := 0;
+        for f in 0 to 5 loop
+            capture_i2s_frame(l_word, r_word);
+            if signed(l_word) /= 0 or signed(r_word) /= 0 then
+                nonzero_cnt := nonzero_cnt + 1;
+            end if;
+        end loop;
+        assert nonzero_cnt > 0
+            report "Fallback chiptune BGM did not resume after clearing pcm_mode_i"
+            severity failure;
+        report "PASS [Test 8]: Clean mode switch from PCM FIFO back to chiptune BGM verified" severity note;
 
         report "ALL AUDIO SYSTEM TESTS PASSED" severity note;
         sim_done <= true;
