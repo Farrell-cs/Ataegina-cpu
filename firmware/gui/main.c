@@ -1,6 +1,7 @@
 #include <stdint.h>
 #include "gfx.h"
 #include "keyboard.h"
+#include "audio_pcm.h"
 
 /* DDR3 Cartridge Slot Map */
 #define SLOT_PONG       0x10200000U
@@ -190,6 +191,32 @@ static void draw_kbd_badge(int connected) {
     }
 }
 
+static void draw_vol_badge(uint8_t vol) {
+    char buf[9];
+    uint32_t pct = ((uint32_t)vol * 100U + 127U) / 255U;
+    buf[0] = 'V';
+    buf[1] = 'O';
+    buf[2] = 'L';
+    buf[3] = ':';
+    if (pct >= 100U) {
+        buf[4] = '1';
+        buf[5] = '0';
+        buf[6] = '0';
+    } else {
+        buf[4] = (pct >= 10U) ? (char)('0' + (pct / 10U)) : ' ';
+        buf[5] = (char)('0' + (pct % 10U));
+        buf[6] = '%';
+        buf[7] = '\0';
+        gfx_fill_rect(192, 5, 56, 10, COL_BAR);
+        gfx_draw_text(196, 6, buf, (pct == 0U) ? COL_AMBER : COL_TEXT_SUB, 1);
+        return;
+    }
+    buf[7] = '%';
+    buf[8] = '\0';
+    gfx_fill_rect(192, 5, 56, 10, COL_BAR);
+    gfx_draw_text(196, 6, buf, COL_TEXT_SUB, 1);
+}
+
 static void draw_selection_ring(int pulse_hi) {
     uint8_t outer = pulse_hi ? COL_CYAN_HI : COL_CYAN_LO;
     uint8_t inner = pulse_hi ? COL_WHITE   : COL_CYAN_HI;
@@ -287,8 +314,11 @@ int main(void) {
     uint32_t last_sec = 0xFFFFFFFFU;
     int last_kbd_conn = -1;
     uint32_t prev_btn = poll_gui_nav();
+    uint32_t prev_k = kbd_read();
 
+    audio_pcm_disable();
     draw_static_chrome();
+    draw_vol_badge(audio_pcm_get_volume());
     draw_carousel(selected, pulse_hi);
 
     while (1) {
@@ -318,6 +348,16 @@ int main(void) {
         uint32_t pressed = btn & ~prev_btn;
         prev_btn = btn;
 
+        uint32_t k = kbd_read();
+        uint32_t k_pressed = k & ~prev_k;
+        prev_k = k;
+
+        if (k_pressed & KBD_UP) {
+            draw_vol_badge(audio_pcm_volume_up(16U));
+        } else if (k_pressed & KBD_DOWN) {
+            draw_vol_badge(audio_pcm_volume_down(16U));
+        }
+
         if (pressed & 0x1U) {
             /* BTN0 / A / Left: Previous game */
             selected = (selected - 1 + NUM_GAMES) % NUM_GAMES;
@@ -336,8 +376,10 @@ int main(void) {
             /* BTN2 / Enter / Space: Launch selected game */
             if (slot_is_ready(&GAMES[selected])) {
                 launch_game(&GAMES[selected]);
-                /* If a game ever returns, redraw Home OS */
+                /* If a game ever returns, restore menu audio and redraw Home OS */
+                audio_pcm_disable();
                 draw_static_chrome();
+                draw_vol_badge(audio_pcm_get_volume());
                 last_kbd_conn = -1;
                 draw_carousel(selected, pulse_hi);
             } else {

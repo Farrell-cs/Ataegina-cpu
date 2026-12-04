@@ -159,7 +159,7 @@ def main():
     # 1. Home OS (0x10000000)
     build_binary(
         gcc, objcopy, "gui", 0x10000000, "2M",
-        [crt0, str(GUI_DIR / "gfx.c"), str(GUI_DIR / "main.c")],
+        [crt0, str(GUI_DIR / "gfx.c"), str(FW_DIR / "common" / "audio_pcm.c"), str(GUI_DIR / "main.c")],
         [*bare_cflags, "-I../common", *sim_flag],
         ["-lgcc"],
         GUI_DIR,
@@ -171,8 +171,8 @@ def main():
     # 2. Pong (0x10200000, compiled for 320x180 VRAM)
     build_binary(
         gcc, objcopy, "pong", 0x10200000, "2M",
-        [crt0, str(FW_DIR / "main.c")],
-        [*bare_cflags, *sim_flag, "-DSCREEN_W=320", "-DSCREEN_H=180"],
+        [crt0, str(FW_DIR / "common" / "audio_pcm.c"), str(FW_DIR / "main.c")],
+        [*bare_cflags, "-Icommon", *sim_flag, "-DSCREEN_W=320", "-DSCREEN_H=180"],
         ["-lgcc"],
         FW_DIR,
     )
@@ -208,7 +208,7 @@ def main():
     build_binary(
         gcc, objcopy, "gbc", 0x10A00000, "2M",
         [crt0, str(GBC_DIR / "gbc_ui.c"), str(GBC_DIR / "gbc.c")],
-        [*bare_cflags, "-O3", "-I../common", "-DGBC_ROM_ADDR=0x13800000U"],
+        [*bare_cflags, "-O3", "-flto", "-I../common", "-DGBC_ROM_ADDR=0x13800000U"],
         ["-lgcc"],
         GBC_DIR,
     )

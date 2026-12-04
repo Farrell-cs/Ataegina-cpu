@@ -205,11 +205,18 @@ architecture Structural of CPU_Top is
     signal loader_wdata  : std_logic_vector(31 downto 0) := (others => '0');
     signal heartbeat_cnt : unsigned(25 downto 0) := (others => '0');
 
-    -- Audio Subsystem Control (PC-range game detection + MMIO 0x80020000)
+    -- Audio Subsystem Control (PC-range game detection + MMIO 0x80020000..0x8002000C)
     signal auto_track_sel  : std_logic_vector(1 downto 0) := "00";
-    signal audio_mmio_ctrl : std_logic_vector(3 downto 0) := "0000"; -- [1:0]=track, [2]=mute, [3]=override
+    signal audio_mmio_ctrl : std_logic_vector(4 downto 0) := "00000"; -- [1:0]=track, [2]=mute, [3]=override, [4]=pcm_mode
     signal audio_track_sel : std_logic_vector(1 downto 0);
     signal audio_init_done : std_logic;
+    signal audio_mmio_wr   : std_logic;
+    signal pcm_wr_en       : std_logic;
+    signal pcm_flush       : std_logic;
+    signal pcm_full        : std_logic;
+    signal pcm_empty       : std_logic;
+    signal pcm_half_empty  : std_logic;
+    signal pcm_count       : unsigned(10 downto 0);
 
 begin
 
@@ -600,11 +607,17 @@ begin
         end if;
     end process;
 
-    process(ex_mem_exec_result, dmem_read_data, vram_dout, btn_sync, ms_counter, audio_mmio_ctrl, dmem_in_ddr, axi_dmem_rdata)
+    process(ex_mem_exec_result, dmem_read_data, vram_dout, btn_sync, ms_counter, audio_mmio_ctrl,
+            pcm_count, pcm_half_empty, pcm_empty, pcm_full, dmem_in_ddr, axi_dmem_rdata)
     begin
         if ex_mem_exec_result(31) = '1' then
             if ex_mem_exec_result(17) = '1' then
-                mem_read_data <= X"0000000" & audio_mmio_ctrl;
+                if ex_mem_exec_result(3 downto 2) = "01" then
+                    mem_read_data <= "00000" & std_logic_vector(pcm_count) & "0000000000000" &
+                                     pcm_half_empty & pcm_empty & pcm_full;
+                else
+                    mem_read_data <= (31 downto 5 => '0') & audio_mmio_ctrl;
+                end if;
             elsif ex_mem_exec_result(16) = '1' then
                 if ex_mem_exec_result(2) = '1' then
                     mem_read_data <= std_logic_vector(ms_counter);
@@ -698,13 +711,19 @@ begin
             data_n     => hdmi_data_n
         );
 
-    -- Automatic track selection by active PC memory slot (plus 0x80020000 MMIO override)
+    -- Automatic track selection by active PC memory slot + MMIO 0x80020000..0x8002000C
+    audio_mmio_wr <= '1' when (ex_mem_mem_write = '1' and ex_mem_exec_result(31) = '1' and
+                               ex_mem_exec_result(17) = '1' and cpu_rst = '0' and global_stall = '0')
+                     else '0';
+    pcm_wr_en     <= audio_mmio_wr when ex_mem_exec_result(3 downto 2) = "10" else '0';
+    pcm_flush     <= audio_mmio_wr when (ex_mem_exec_result(3 downto 2) = "11" and ex_mem_rs2_data(0) = '1') else '0';
+
     process(cpu_clk)
     begin
         if rising_edge(cpu_clk) then
             if cpu_rst = '1' then
                 auto_track_sel  <= "00";
-                audio_mmio_ctrl <= "0000";
+                audio_mmio_ctrl <= "00000";
             else
                 if pc_out(31 downto 24) = X"12" then
                     auto_track_sel <= "01"; -- DOOM
@@ -723,9 +742,8 @@ begin
                     end case;
                 end if;
 
-                if ex_mem_mem_write = '1' and ex_mem_exec_result(31) = '1' and
-                   ex_mem_exec_result(17) = '1' and global_stall = '0' then
-                    audio_mmio_ctrl <= ex_mem_rs2_data(3 downto 0);
+                if audio_mmio_wr = '1' and ex_mem_exec_result(3 downto 2) = "00" then
+                    audio_mmio_ctrl <= ex_mem_rs2_data(4 downto 0);
                 end if;
             end if;
         end if;
@@ -735,19 +753,27 @@ begin
 
     u_audio: entity work.Audio_Top
         port map(
-            clk         => cpu_clk,
-            rst         => cpu_rst,
-            sw_mute     => sw_mute,
-            track_sel   => audio_track_sel,
-            mmio_mute   => audio_mmio_ctrl(2),
-            init_done_o => audio_init_done,
-            ac_mclk     => ac_mclk,
-            ac_bclk     => ac_bclk,
-            ac_pblrc    => ac_pblrc,
-            ac_pbdat    => ac_pbdat,
-            ac_muten    => ac_muten,
-            ac_scl      => ac_scl,
-            ac_sda      => ac_sda
+            clk              => cpu_clk,
+            rst              => cpu_rst,
+            sw_mute          => sw_mute,
+            track_sel        => audio_track_sel,
+            mmio_mute        => audio_mmio_ctrl(2),
+            pcm_mode_i       => audio_mmio_ctrl(4),
+            pcm_wr_en_i      => pcm_wr_en,
+            pcm_wr_data_i    => ex_mem_rs2_data,
+            pcm_flush_i      => pcm_flush,
+            pcm_full_o       => pcm_full,
+            pcm_empty_o      => pcm_empty,
+            pcm_half_empty_o => pcm_half_empty,
+            pcm_count_o      => pcm_count,
+            init_done_o      => audio_init_done,
+            ac_mclk          => ac_mclk,
+            ac_bclk          => ac_bclk,
+            ac_pblrc         => ac_pblrc,
+            ac_pbdat         => ac_pbdat,
+            ac_muten         => ac_muten,
+            ac_scl           => ac_scl,
+            ac_sda           => ac_sda
         );
 
     -- MEM/WB Pipeline Register

@@ -16,3 +16,5 @@ Controls:
   - DOOM          : WASD/Arrows, Q/E strafe, Ctrl/F fire, Space use, 1-7 weapons, Esc menu, Tab map
   - Game Boy      : WASD/Arrows D-pad, Space A, F/Ctrl B, Enter Start, Shift Select,
                     Tab palette, Y toggle frameskip, R reset, Esc switch ROM
+  - Game Boy Color: Place .gbc/.gb ROM in gbc/ (and/or gb/), Esc switch ROM,
+                    1 toggle frameskip, R reset, Backspace home
