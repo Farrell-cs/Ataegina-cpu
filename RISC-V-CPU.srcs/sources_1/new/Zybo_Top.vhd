@@ -31,6 +31,14 @@ entity Zybo_Top is
         btn               : in    std_logic_vector(2 downto 0);
         uart_rx           : in    std_logic;
         led               : out   std_logic_vector(3 downto 0);
+        sw_mute           : in    std_logic;
+        ac_mclk           : out   std_logic;
+        ac_bclk           : out   std_logic;
+        ac_pblrc          : out   std_logic;
+        ac_pbdat          : out   std_logic;
+        ac_muten          : out   std_logic;
+        ac_scl            : inout std_logic;
+        ac_sda            : inout std_logic;
         hdmi_clk_p        : out   std_logic;
         hdmi_clk_n        : out   std_logic;
         hdmi_data_p       : out   std_logic_vector(2 downto 0);
@@ -206,6 +214,14 @@ begin
             btn           => btn,
             uart_rx       => uart_rx,
             led           => led,
+            sw_mute       => sw_mute,
+            ac_mclk       => ac_mclk,
+            ac_bclk       => ac_bclk,
+            ac_pblrc      => ac_pblrc,
+            ac_pbdat      => ac_pbdat,
+            ac_muten      => ac_muten,
+            ac_scl        => ac_scl,
+            ac_sda        => ac_sda,
             hdmi_clk_p    => hdmi_clk_p,
             hdmi_clk_n    => hdmi_clk_n,
             hdmi_data_p   => hdmi_data_p,
