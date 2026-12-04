@@ -345,9 +345,53 @@ static void draw_icon_pong(int x, int y, int w, int h, int dimmed) {
     gfx_fill_rect(x + w - 18, y + 5, 3, 4, pick(RGB332(7, 7, 3), dimmed));
 }
 
+static void draw_icon_gbc(int x, int y, int w, int h, int dimmed) {
+    /* Pokemon Pikachu Yellow Edition handheld silhouette */
+    gfx_fill_rect(x, y, w, h, pick(RGB332(7, 6, 0), dimmed));
+
+    /* Dark charcoal screen lens */
+    int lx = x + 4;
+    int ly = y + 3;
+    int lw = w - 8;
+    int lh = (h * 3) / 5;
+    gfx_fill_rounded_rect(lx, ly, lw, lh, pick(RGB332(1, 1, 1), dimmed));
+
+    /* Mini inner color LCD */
+    int sx = lx + 9;
+    int sy = ly + 4;
+    int sw = lw - 18;
+    int sh = lh - 12;
+    gfx_fill_rect(sx, sy, sw, sh, pick(RGB332(6, 7, 3), dimmed));
+    /* Sky/grass mini battle scene inside LCD */
+    gfx_fill_rect(sx, sy + sh - 7, sw, 7, pick(RGB332(2, 6, 1), dimmed));
+    gfx_fill_rect(sx + 5, sy + sh - 12, 7, 6, pick(RGB332(1, 4, 3), dimmed));
+    gfx_fill_rect(sx + sw - 12, sy + 4, 6, 6, pick(RGB332(6, 3, 2), dimmed));
+
+    /* Mini Pokeball power dot on left bezel */
+    gfx_fill_rect(lx + 3, ly + 8, 4, 2, pick(RGB332(7, 0, 0), dimmed));
+    gfx_fill_rect(lx + 3, ly + 10, 4, 2, pick(RGB332(7, 7, 3), dimmed));
+
+    /* Rainbow COLOR dots below LCD */
+    const uint8_t rainbow[5] = {
+        RGB332(7, 1, 2), RGB332(4, 1, 3), RGB332(2, 7, 0), RGB332(7, 7, 0), RGB332(0, 5, 3)
+    };
+    int rx = x + w / 2 - 9;
+    for (int i = 0; i < 5; i++) {
+        gfx_fill_rect(rx + i * 4, ly + lh - 6, 3, 3, pick(rainbow[i], dimmed));
+    }
+
+    /* D-pad + A/B buttons on lower yellow shell */
+    int dy = y + lh + 8;
+    gfx_fill_rect(x + 11, dy + 4, 10, 3, pick(RGB332(1, 1, 1), dimmed));
+    gfx_fill_rect(x + 14, dy + 1, 4, 9, pick(RGB332(1, 1, 1), dimmed));
+    gfx_fill_rect(x + w - 16, dy + 2, 5, 5, pick(RGB332(6, 0, 2), dimmed));
+    gfx_fill_rect(x + w - 23, dy + 5, 5, 5, pick(RGB332(0, 5, 1), dimmed));
+}
+
 void gfx_draw_card_icon(int icon_id, int x, int y, int w, int h, int dimmed) {
     switch (icon_id) {
         case ICON_DOOM:       draw_icon_doom(x, y, w, h, dimmed);       break;
+        case ICON_GBC:        draw_icon_gbc(x, y, w, h, dimmed);        break;
         case ICON_BAD_APPLE:  draw_icon_bad_apple(x, y, w, h, dimmed);  break;
         case ICON_RAYCAST:    draw_icon_raycast(x, y, w, h, dimmed);    break;
         case ICON_MANDELBROT: draw_icon_mandelbrot(x, y, w, h, dimmed); break;

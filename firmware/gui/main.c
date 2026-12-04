@@ -7,11 +7,13 @@
 #define SLOT_RAYCAST    0x10400000U
 #define SLOT_MANDELBROT 0x10600000U
 #define SLOT_BAD_APPLE  0x10800000U
+#define SLOT_GBC        0x10A00000U
 #define SLOT_DOOM       0x12000000U
 
 /* DDR3 Asset Addresses */
 #define DOOM_WAD_ADDR       0x11000000U
 #define BAD_APPLE_DATA_ADDR 0x13000000U
+#define GBC_ROM_ADDR        0x13800000U
 
 #define MAGIC_IWAD 0x44415749U /* "IWAD" little-endian */
 #define MAGIC_BAPP 0x42415050U /* BappHeader.magic */
@@ -33,6 +35,14 @@ static const GameEntry GAMES[] = {
         SLOT_DOOM,
         DOOM_WAD_ADDR,
         MAGIC_IWAD
+    },
+    {
+        "GAME BOY COLOR",
+        "WALNUT-CGB PIKACHU EDITION",
+        ICON_GBC,
+        SLOT_GBC,
+        0,
+        0
     },
     {
         "BAD APPLE",

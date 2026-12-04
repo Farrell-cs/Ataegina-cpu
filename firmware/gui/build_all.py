@@ -1,5 +1,5 @@
 """
-Build all Ataegina Console DDR3 slots (Home OS + 5 games) into firmware/gui/dist/
+Build all Ataegina Console DDR3 slots (Home OS + 6 games) into firmware/gui/dist/
 and generate an xsdb TCL script (load_all.tcl) to load everything in one command.
 """
 
@@ -14,6 +14,7 @@ GUI_DIR = Path(__file__).resolve().parent
 FW_DIR = GUI_DIR.parent
 DOOM_DIR = FW_DIR / "doom"
 BAPP_DIR = FW_DIR / "bad_apple"
+GBC_DIR = FW_DIR / "gbc"
 PS_KBD_DIR = FW_DIR / "ps_kbd"
 DIST_DIR = GUI_DIR / "dist"
 LD_DIR = DIST_DIR / "ld"
@@ -202,6 +203,15 @@ def main():
         BAPP_DIR,
     )
 
+    # 6. Game Boy Color emulator (0x10A00000, .gbc/.gb ROM at 0x13800000)
+    build_binary(
+        gcc, objcopy, "gbc", 0x10A00000, "2M",
+        [crt0, str(GBC_DIR / "gbc_ui.c"), str(GBC_DIR / "gbc.c")],
+        [*bare_cflags, "-O3", "-I../common", "-DGBC_ROM_ADDR=0x13800000U"],
+        ["-lgcc"],
+        GBC_DIR,
+    )
+
     # 6. DOOM (0x12000000, WAD remains at 0x11000000)
     doom_c_files = sorted(
         f.name for f in DOOM_DIR.glob("*.c")
@@ -236,6 +246,8 @@ def main():
     wad_path = DOOM_DIR / "doom1.wad"
     bapp_data_candidates = list(BAPP_DIR.glob("*.bapp")) + [BAPP_DIR / "bad_apple_video.bin"]
     bapp_data = next((p for p in bapp_data_candidates if p.exists()), None)
+    gbc_rom_candidates = sorted(GBC_DIR.glob("*.gbc")) + sorted(GBC_DIR.glob("*.gb"))
+    gbc_rom = next((p for p in gbc_rom_candidates if p.exists()), None)
 
     tcl_lines = [
         "# Ataegina Console - XSDB Multi-Game Loader",
@@ -247,6 +259,7 @@ def main():
         f"dow -data {rel(DIST_DIR / 'raycast.bin')}    0x10400000",
         f"dow -data {rel(DIST_DIR / 'mandelbrot.bin')} 0x10600000",
         f"dow -data {rel(DIST_DIR / 'bad_apple.bin')}  0x10800000",
+        f"dow -data {rel(DIST_DIR / 'gbc.bin')}        0x10A00000",
         f"dow -data {rel(DIST_DIR / 'doom.bin')}       0x12000000",
         "",
         "# Game Assets",
@@ -260,6 +273,11 @@ def main():
         tcl_lines.append(f"dow -data {rel(bapp_data)} 0x13000000")
     else:
         tcl_lines.append("# dow -data firmware/bad_apple/bad_apple.bapp 0x13000000 ;# Encode video to enable Bad Apple")
+
+    if gbc_rom is not None:
+        tcl_lines.append(f'dow -data "{rel(gbc_rom)}" 0x13800000')
+    else:
+        tcl_lines.append("# dow -data firmware/gbc/game.gbc 0x13800000     ;# Place a .gbc or .gb ROM in firmware/gbc/")
 
     tcl_lines.extend([
         "",
