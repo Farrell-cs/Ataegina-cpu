@@ -3,8 +3,10 @@
 #include <stdbool.h>
 #include "gbc_ui.h"
 #include "keyboard.h"
+#include "audio_pcm.h"
+#include "gb_apu.h"
 
-#define ENABLE_SOUND               0
+#define ENABLE_SOUND               1
 #define ENABLE_LCD                 1
 #define WALNUT_GB_12_COLOUR        1
 #define WALNUT_FULL_GBC_SUPPORT    1
@@ -79,12 +81,19 @@ void abort(void) {
     g_fatal_error = 1;
     while (1) {
         if (kbd_read() & KBD_HOME) {
+            audio_pcm_disable();
             kbd_return_home();
         }
     }
 }
 
 struct gb_s;
+static inline uint8_t audio_read(const uint16_t addr) {
+    return gb_apu_read(addr);
+}
+static inline void audio_write(const uint16_t addr, const uint8_t val) {
+    gb_apu_write(addr, val);
+}
 #include "walnut_cgb.h"
 
 #define BUTTONS  (*(volatile uint32_t *)0x80010000U)
@@ -323,10 +332,12 @@ static void gb_error_cb(struct gb_s *gb, const enum gb_error_e err, const uint16
     while (1) {
         uint32_t k = kbd_read();
         if (k & KBD_HOME) {
+            audio_pcm_disable();
             kbd_return_home();
         }
         if (k & KBD_RESET) {
             gb_reset(&g_gb);
+            gb_apu_reset();
             return;
         }
     }
@@ -334,6 +345,9 @@ static void gb_error_cb(struct gb_s *gb, const enum gb_error_e err, const uint16
 
 static void lcd_draw_line_cb(struct gb_s *gb, const uint8_t *pixels, const uint_fast8_t line) {
     if (line >= GBC_LCD_H) return;
+    if ((line & 7U) == 0U) {
+        gb_apu_pump(96U);
+    }
     volatile uint8_t *dst = VRAM + (GBC_LCD_Y + line) * SCREEN_W + GBC_LCD_X;
 
     if (gb->cgb.cgbMode) {
@@ -371,6 +385,7 @@ static uint8_t poll_joypad(int *out_reset, int *out_toggle_fskip, int *out_rom_m
     uint32_t b = BUTTONS & 0x7U;
 
     if (k & KBD_HOME) {
+        audio_pcm_disable();
         kbd_return_home();
     }
     *out_reset = ((k & KBD_RESET) != 0U);
@@ -447,6 +462,9 @@ static void run_gbc_emulator(int rom_idx) {
     gb_init_lcd(&g_gb, lcd_draw_line_cb);
     g_gb.direct.frame_skip = true; /* 2x faster LCD rendering (30 FPS LCD, 100% CPU speed); toggle with 1 */
 
+    audio_pcm_init();
+    gb_apu_reset();
+
     uint32_t next_frame_ms = TIMER_MS;
     uint32_t last_led_ms = TIMER_MS;
     int led_bright = 1;
@@ -461,12 +479,14 @@ static void run_gbc_emulator(int rom_idx) {
         g_gb.direct.joypad = poll_joypad(&do_reset, &do_fskip, &do_menu);
 
         if (do_menu && !prev_menu) {
+            audio_pcm_disable();
             return;
         }
         prev_menu = do_menu;
 
         if (do_reset && !prev_reset) {
             gb_reset(&g_gb);
+            gb_apu_reset();
         }
         prev_reset = do_reset;
 
@@ -476,6 +496,7 @@ static void run_gbc_emulator(int rom_idx) {
         prev_fskip = do_fskip;
 
         gb_run_frame(&g_gb);
+        gb_apu_pump(896U);
 
         /* Subtle breathing pulse on Pokeball POWER LED */
         uint32_t now = TIMER_MS;
@@ -490,11 +511,14 @@ static void run_gbc_emulator(int rom_idx) {
         int32_t rem = (int32_t)(next_frame_ms - TIMER_MS);
         if (rem > 0 && rem < 50) {
             while ((int32_t)(TIMER_MS - next_frame_ms) < 0) {
+                gb_apu_pump(256U);
                 uint32_t k = kbd_read();
                 if (k & KBD_HOME) {
+                    audio_pcm_disable();
                     kbd_return_home();
                 }
                 if ((k & KBD_ESC) && !prev_menu) {
+                    audio_pcm_disable();
                     return;
                 }
             }

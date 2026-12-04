@@ -39,4 +39,11 @@ uint8_t  audio_pcm_volume_up(uint8_t step);
 uint8_t  audio_pcm_volume_down(uint8_t step);
 void     audio_pcm_push_sample(int16_t left, int16_t right);
 
+/* Non-blocking one-shot SFX burst engine (temporarily enables PCM mode and
+ * restores hardware chiptune BGM automatically once the burst drains). */
+void     audio_pcm_sfx_trigger(uint32_t freq1_hz, uint32_t freq2_hz,
+                               uint32_t dur_ms, int32_t amp, int noise_mode);
+void     audio_pcm_sfx_update(void);
+int      audio_pcm_sfx_active(void);
+
 #endif /* ATAEGINA_AUDIO_PCM_H */

@@ -1,7 +1,10 @@
 #include "doomgeneric.h"
 #include "doomkeys.h"
 #include "keyboard.h"
+#include "audio_pcm.h"
 #include <stdint.h>
+
+extern void I_RiscvPumpAudio(void);
 #include <string.h>
 #include <sys/stat.h>
 #include <fcntl.h>
@@ -262,6 +265,9 @@ void DG_DrawFrame(void) {
     int acc = 0;
     int src_y = 0;
     for (int y = 0; y < SCREEN_H; y++) {
+        if ((y & 31) == 0) {
+            I_RiscvPumpAudio();
+        }
         const uint8_t *src_row = I_VideoBuffer + src_y * DOOMGENERIC_RESX;
         volatile uint8_t *dst_row = VRAM + y * SCREEN_W;
         for (int x = 0; x < SCREEN_W; x += 4) {
@@ -297,10 +303,13 @@ void DG_DrawFrame(void) {
 
 void DG_SleepMs(uint32_t ms) {
     uint32_t start = TIMER_MS;
-    while ((TIMER_MS - start) < ms) {}
+    while ((TIMER_MS - start) < ms) {
+        I_RiscvPumpAudio();
+    }
 }
 
 uint32_t DG_GetTicksMs(void) {
+    I_RiscvPumpAudio();
     return TIMER_MS;
 }
 
@@ -372,6 +381,7 @@ int DG_GetKey(int *pressed, unsigned char *key) {
             last_kbd_ms = now_ms;
             uint32_t k = kbd_read();
             if ((k & KBD_HOME) && !(prev_kbd & KBD_HOME)) {
+                audio_pcm_disable();
                 kbd_return_home();
             }
             uint32_t kdiff = k ^ prev_kbd;

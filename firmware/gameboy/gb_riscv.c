@@ -2,6 +2,8 @@
 #include <stddef.h>
 #include "keyboard.h"
 #include "gfx.h"
+#include "audio_pcm.h"
+#include "gb_apu.h"
 
 #define GB_ROM_BASE    0x14000000U
 #define GB_SLOT_STRIDE 0x00200000U /* 2 MB per ROM slot */
@@ -32,13 +34,14 @@ void *memcpy(void *dst, const void *src, size_t n) {
 void abort(void) {
     while (1) {
         if (kbd_read() & KBD_HOME) {
+            audio_pcm_disable();
             kbd_return_home();
         }
     }
 }
 
 /* Peanut-GB compile-time configuration */
-#define ENABLE_SOUND                0
+#define ENABLE_SOUND                1
 #define ENABLE_LCD                  1
 #define PEANUT_GB_12_COLOUR         0
 #define PEANUT_GB_HIGH_LCD_ACCURACY 0
@@ -48,6 +51,14 @@ void abort(void) {
 #define PEANUT_GB_DIRECT_ROM_READ(a) (active_rom[(a)])
 
 static const uint8_t *active_rom = (const uint8_t *)GB_ROM_BASE;
+
+static inline uint8_t audio_read(const uint16_t addr) {
+    return gb_apu_read(addr);
+}
+
+static inline void audio_write(const uint16_t addr, const uint8_t val) {
+    gb_apu_write(addr, val);
+}
 
 #include "peanut_gb.h"
 
@@ -110,6 +121,9 @@ static void gb_error(struct gb_s *g, const enum gb_error_e err, const uint16_t a
 
 static void lcd_draw_line(struct gb_s *g, const uint8_t *pixels, const uint_fast8_t line) {
     (void)g;
+    if ((line & 7U) == 0U) {
+        gb_apu_pump(96U);
+    }
     const uint8_t *pal = PALETTES[cur_palette];
     volatile uint8_t *dst = VRAM + (GB_OFF_Y + (int)line) * SCREEN_W + GB_OFF_X;
     for (int x = 0; x < LCD_WIDTH; x += 4) {
@@ -290,6 +304,9 @@ static void run_emulator(int rom_idx) {
     gb_init_lcd(&gb, lcd_draw_line);
     gb.direct.frame_skip = 1; /* 2x faster rendering (30 FPS LCD, 100% CPU speed); toggle with Y */
 
+    audio_pcm_init();
+    gb_apu_reset();
+
     uint32_t prev_k = kbd_read();
     uint32_t last_frame_ms = TIMER_MS;
 
@@ -298,9 +315,11 @@ static void run_emulator(int rom_idx) {
         uint32_t btn = BUTTONS & 0x7U;
 
         if ((k & KBD_HOME) && !(prev_k & KBD_HOME)) {
+            audio_pcm_disable();
             kbd_return_home();
         }
         if ((k & KBD_ESC) && !(prev_k & KBD_ESC) && num_roms > 1) {
+            audio_pcm_disable();
             return; /* Return to ROM selector */
         }
         if ((k & KBD_TAB) && !(prev_k & KBD_TAB)) {
@@ -325,10 +344,11 @@ static void run_emulator(int rom_idx) {
         gb.direct.joypad_bits.select = !(k & KBD_RUN);
 
         gb_run_frame(&gb);
+        gb_apu_pump(896U);
 
         /* Pace to ~60 FPS (16 ms/frame) if running faster than real time */
         while ((uint32_t)(TIMER_MS - last_frame_ms) < 16U) {
-            /* wait */
+            gb_apu_pump(256U);
         }
         last_frame_ms = TIMER_MS;
     }
