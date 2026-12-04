@@ -10,9 +10,12 @@ Ataegina Console - Standalone microSD Card Package (Zybo Z7-10)
    - Flip power switch SW4 ON (boots straight into Ataegina OS, no laptop needed!)
 
 Controls:
+  - Audio Manager : Shift+5 Mute/Unmute, Shift+6 Vol-, Shift+7 Vol+ (works system-wide;
+                    W/S also adjusts VOL in Home Launcher; SW0 mutes codec in hardware)
   - Home Launcher : A/D (or Left/Right) to browse, Enter/Space to launch
   - Return Home   : Backspace (from any game)
   - Save to SD    : Save inside DOOM or Game Boy, then press F12 (wait ~2s)
+  - Bad Apple     : Plays embedded audio (re-encode MP4 via encode_bad_apple.py) or built-in theme
   - DOOM          : WASD/Arrows, Q/E strafe, Ctrl/F fire, Space use, 1-7 weapons, Esc menu, Tab map
   - Game Boy      : WASD/Arrows D-pad, Space A, F/Ctrl B, Enter Start, Shift Select,
                     Tab palette, Y toggle frameskip, R reset, Esc switch ROM

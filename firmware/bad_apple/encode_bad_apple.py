@@ -9,7 +9,107 @@ NUM_PIXELS = WIDTH * HEIGHT
 FPS = 30
 FRAME_MS = 33
 BAPP_MAGIC = 0x42415050
+BAPP_AUDIO_MAGIC = 0x31414142  # "BAA1"
+AUDIO_SAMPLE_RATE = 8000
+AUDIO_FMT_IMA_ADPCM = 1
+MAX_SAFE_BAPP_BYTES = 8 * 1024 * 1024  # 0x13000000..0x137FFFFF before GBC ROM @ 0x13800000
 FFMPEG = r"C:\ffmpeg\bin\ffmpeg.exe"
+
+IMA_INDEX_TABLE = (-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8)
+IMA_STEP_TABLE = (
+    7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31,
+    34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118, 130, 143,
+    157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658,
+    724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024,
+    3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899,
+    15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
+)
+
+
+def encode_ima_adpcm(pcm_s16le: bytes) -> tuple[bytes, int]:
+    """Encode mono s16le PCM into standard 4-bit IMA-ADPCM (low nibble first)."""
+    num_samples = len(pcm_s16le) // 2
+    if num_samples == 0:
+        return b"", 0
+
+    samples = struct.unpack(f"<{num_samples}h", pcm_s16le[: num_samples * 2])
+    out = bytearray()
+    predictor = 0
+    index = 0
+    packed_byte = 0
+    have_low = False
+
+    for s in samples:
+        step = IMA_STEP_TABLE[index]
+        diff = s - predictor
+        nibble = 0
+        if diff < 0:
+            nibble = 8
+            diff = -diff
+
+        vpdiff = step >> 3
+        if diff >= step:
+            nibble |= 4
+            diff -= step
+            vpdiff += step
+        step >>= 1
+        if diff >= step:
+            nibble |= 2
+            diff -= step
+            vpdiff += step
+        step >>= 1
+        if diff >= step:
+            nibble |= 1
+            vpdiff += step
+
+        if nibble & 8:
+            predictor -= vpdiff
+        else:
+            predictor += vpdiff
+
+        if predictor > 32767:
+            predictor = 32767
+        elif predictor < -32768:
+            predictor = -32768
+
+        index += IMA_INDEX_TABLE[nibble]
+        if index < 0:
+            index = 0
+        elif index > 88:
+            index = 88
+
+        if not have_low:
+            packed_byte = nibble & 0x0F
+            have_low = True
+        else:
+            out.append(packed_byte | ((nibble & 0x0F) << 4))
+            have_low = False
+
+    if have_low:
+        out.append(packed_byte)
+
+    return bytes(out), num_samples
+
+
+def extract_audio_adpcm(input_mp4: Path) -> tuple[bytes, int]:
+    """Extract mono 8 kHz PCM via ffmpeg and compress as 4-bit IMA-ADPCM."""
+    cmd = [
+        FFMPEG,
+        "-v", "error",
+        "-i", str(input_mp4),
+        "-vn",
+        "-ac", "1",
+        "-ar", str(AUDIO_SAMPLE_RATE),
+        "-f", "s16le",
+        "pipe:1",
+    ]
+    try:
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    except OSError:
+        return b"", 0
+    if res.returncode != 0 or len(res.stdout) < 2:
+        return b"", 0
+    return encode_ima_adpcm(res.stdout)
 
 
 def encode_video(input_mp4: Path, output_bin: Path):
@@ -64,9 +164,42 @@ def encode_video(input_mp4: Path, output_bin: Path):
     if proc.returncode != 0 or num_frames == 0:
         sys.exit(f"ffmpeg failed with code {proc.returncode}, frames={num_frames}")
 
-    header = struct.pack("<IIII", BAPP_MAGIC, num_frames, FRAME_MS, 0)
-    output_bin.write_bytes(header + out)
-    print(f"SUCCESS: Encoded {num_frames} frames ({num_frames / FPS:.1f}s) -> {output_bin} ({(len(header) + len(out)) / (1024 * 1024):.2f} MB)")
+    adpcm_bytes, num_audio_samples = extract_audio_adpcm(input_mp4)
+    audio_offset = 0
+    payload = bytearray(out)
+
+    if num_audio_samples > 0:
+        while (16 + len(payload)) & 3:
+            payload.append(0)
+        audio_offset = 16 + len(payload)
+        audio_hdr = struct.pack(
+            "<IIII",
+            BAPP_AUDIO_MAGIC,
+            AUDIO_SAMPLE_RATE,
+            num_audio_samples,
+            AUDIO_FMT_IMA_ADPCM,
+        )
+        payload.extend(audio_hdr)
+        payload.extend(adpcm_bytes)
+
+    header = struct.pack("<IIII", BAPP_MAGIC, num_frames, FRAME_MS, audio_offset)
+    total_bytes = len(header) + len(payload)
+    output_bin.write_bytes(header + payload)
+
+    if total_bytes > MAX_SAFE_BAPP_BYTES:
+        print(
+            f"[WARNING] Output ({total_bytes / (1024 * 1024):.2f} MB) exceeds 8 MB slot "
+            "(0x13000000..0x137FFFFF before GBC ROM @ 0x13800000)!"
+        )
+    audio_desc = (
+        f" + IMA-ADPCM {AUDIO_SAMPLE_RATE}Hz ({len(adpcm_bytes) / 1024:.1f} KB)"
+        if audio_offset
+        else " (video only, no audio stream)"
+    )
+    print(
+        f"SUCCESS: Encoded {num_frames} frames ({num_frames / FPS:.1f}s){audio_desc} -> "
+        f"{output_bin} ({total_bytes / (1024 * 1024):.2f} MB)"
+    )
 
 
 if __name__ == "__main__":

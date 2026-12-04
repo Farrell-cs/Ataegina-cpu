@@ -22,10 +22,11 @@
 #define AUDIO_STAT_OCC_SHIFT  16U
 #define AUDIO_STAT_OCC_MASK   0x7FFU
 
-/* Persisted software PCM volume in unused DDR3 slot (0x10FF0010) */
+/* Persisted software PCM volume & mute in unused DDR3 slot (0x10FF0010) */
 #define AUDIO_VOL_ADDR        0x10FF0010U
 #define AUDIO_VOL_MAGIC       0x564FU /* "VO" */
 #define AUDIO_VOL_DEFAULT     64U     /* ~25% (-12 dB) default headphone level */
+#define AUDIO_VOL_MUTE_BIT    (1U << 8)
 
 void     audio_pcm_init(void);
 void     audio_pcm_disable(void);
@@ -37,7 +38,16 @@ uint8_t  audio_pcm_get_volume(void);
 void     audio_pcm_set_volume(uint8_t vol);
 uint8_t  audio_pcm_volume_up(uint8_t step);
 uint8_t  audio_pcm_volume_down(uint8_t step);
+int      audio_pcm_is_muted(void);
+void     audio_pcm_set_muted(int muted);
+int      audio_pcm_toggle_mute(void);
 void     audio_pcm_push_sample(int16_t left, int16_t right);
+
+/* System-wide keyboard audio hotkey filter (Shift+5/6/7) + Menu BGM */
+uint32_t audio_mgr_filter_keys(uint32_t keys);
+int      audio_mgr_consume_changed(void);
+void     audio_mgr_menu_bgm_start(void);
+void     audio_mgr_menu_bgm_update(void);
 
 /* Non-blocking one-shot SFX burst engine (temporarily enables PCM mode and
  * restores hardware chiptune BGM automatically once the burst drains). */
