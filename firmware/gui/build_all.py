@@ -189,8 +189,8 @@ def main():
     # 4. Mandelbrot (0x10600000)
     build_binary(
         gcc, objcopy, "mandelbrot", 0x10600000, "2M",
-        [crt0, str(FW_DIR / "mandelbrot.c")],
-        bare_cflags,
+        [crt0, str(FW_DIR / "common" / "audio_pcm.c"), str(FW_DIR / "mandelbrot.c")],
+        [*bare_cflags, "-Icommon"],
         ["-lgcc"],
         FW_DIR,
     )
@@ -198,7 +198,7 @@ def main():
     # 5. Bad Apple player (0x10800000, video stream at 0x13000000)
     build_binary(
         gcc, objcopy, "bad_apple", 0x10800000, "2M",
-        [crt0, str(BAPP_DIR / "bad_apple.c")],
+        [crt0, str(FW_DIR / "common" / "audio_pcm.c"), str(BAPP_DIR / "bad_apple.c")],
         [*bare_cflags, "-I../common", "-DVIDEO_BASE_ADDR=0x13000000U"],
         ["-lgcc"],
         BAPP_DIR,

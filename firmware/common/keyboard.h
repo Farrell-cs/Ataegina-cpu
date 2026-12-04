@@ -66,6 +66,10 @@ static inline int kbd_is_connected(void) {
 #endif
 }
 
+#ifdef USE_DDR_KEYBOARD
+extern uint32_t audio_mgr_filter_keys(uint32_t keys);
+#endif
+
 static inline uint32_t kbd_read(void) {
 #ifdef USE_DDR_KEYBOARD
     uint32_t raw = kbd_read_raw();
@@ -73,7 +77,7 @@ static inline uint32_t kbd_read(void) {
         return 0U;
     }
     uint32_t ext = (*(volatile uint32_t *)KBD_EXT_ADDR) & 0xFFU;
-    return (ext << 16) | (raw & 0xFFFFU);
+    return audio_mgr_filter_keys((ext << 16) | (raw & 0xFFFFU));
 #else
     return 0U;
 #endif
