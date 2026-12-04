@@ -213,10 +213,15 @@ def default_ddr_load_spec():
         (dist_dir / "raycast.bin",    0x10400000),
         (dist_dir / "mandelbrot.bin", 0x10600000),
         (dist_dir / "bad_apple.bin",  0x10800000),
+        (dist_dir / "gameboy.bin",    0x10A00000),
         (dist_dir / "doom.bin",       0x12000000),
         (FW_DIR / "doom" / "doom1.wad", 0x11000000),
         (FW_DIR / "bad_apple" / "bad_apple.bapp", 0x13000000),
     ]
+    gb_dir = FW_DIR / "gameboy"
+    if gb_dir.is_dir():
+        for idx, rom in enumerate(sorted(gb_dir.glob("*.gb"))[:16]):
+            candidates.append((rom, 0x14000000 + idx * 0x00200000))
     entries = [f"{p.resolve()}@0x{addr:08X}" for p, addr in candidates if p.exists()]
     if not entries:
         sys.exit("Error: No DDR3 binaries found in firmware/gui/dist/. Run firmware/gui/build_all.py first.")

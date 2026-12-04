@@ -14,6 +14,7 @@ GUI_DIR = Path(__file__).resolve().parent
 FW_DIR = GUI_DIR.parent
 DOOM_DIR = FW_DIR / "doom"
 BAPP_DIR = FW_DIR / "bad_apple"
+GB_DIR = FW_DIR / "gameboy"
 PS_KBD_DIR = FW_DIR / "ps_kbd"
 DIST_DIR = GUI_DIR / "dist"
 LD_DIR = DIST_DIR / "ld"
@@ -202,6 +203,15 @@ def main():
         BAPP_DIR,
     )
 
+    # 5b. Game Boy Emulator (Peanut-GB, 0x10A00000, multi-ROM slots at 0x14000000+)
+    build_binary(
+        gcc, objcopy, "gameboy", 0x10A00000, "2M",
+        [crt0, str(GUI_DIR / "gfx.c"), str(GB_DIR / "gb_riscv.c")],
+        ["-O3", "-flto", *bare_cflags, "-I../common", "-I../gui"],
+        ["-lgcc"],
+        GB_DIR,
+    )
+
     # 6. DOOM (0x12000000, WAD remains at 0x11000000)
     doom_c_files = sorted(
         f.name for f in DOOM_DIR.glob("*.c")
@@ -236,6 +246,7 @@ def main():
     wad_path = DOOM_DIR / "doom1.wad"
     bapp_data_candidates = list(BAPP_DIR.glob("*.bapp")) + [BAPP_DIR / "bad_apple_video.bin"]
     bapp_data = next((p for p in bapp_data_candidates if p.exists()), None)
+    gb_roms = sorted(GB_DIR.glob("*.gb"))[:16]
 
     tcl_lines = [
         "# Ataegina Console - XSDB Multi-Game Loader",
@@ -247,6 +258,7 @@ def main():
         f"dow -data {rel(DIST_DIR / 'raycast.bin')}    0x10400000",
         f"dow -data {rel(DIST_DIR / 'mandelbrot.bin')} 0x10600000",
         f"dow -data {rel(DIST_DIR / 'bad_apple.bin')}  0x10800000",
+        f"dow -data {rel(DIST_DIR / 'gameboy.bin')}    0x10A00000",
         f"dow -data {rel(DIST_DIR / 'doom.bin')}       0x12000000",
         "",
         "# Game Assets",
@@ -260,6 +272,13 @@ def main():
         tcl_lines.append(f"dow -data {rel(bapp_data)} 0x13000000")
     else:
         tcl_lines.append("# dow -data firmware/bad_apple/bad_apple.bapp 0x13000000 ;# Encode video to enable Bad Apple")
+
+    if gb_roms:
+        for idx, rom_path in enumerate(gb_roms):
+            slot_addr = 0x14000000 + idx * 0x00200000
+            tcl_lines.append(f"dow -data {rel(rom_path)} 0x{slot_addr:08X}")
+    else:
+        tcl_lines.append("# dow -data firmware/gameboy/game.gb 0x14000000  ;# Place up to 16 .gb ROMs in firmware/gameboy/")
 
     tcl_lines.extend([
         "",

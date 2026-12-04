@@ -4,12 +4,21 @@
 #include <stdint.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <fcntl.h>
 #include <errno.h>
 
 #define VRAM      ((volatile uint8_t*)0x80000000)
 #define BUTTONS   (*(volatile uint32_t*)0x80010000)
 #define TIMER_MS  (*(volatile uint32_t*)0x80010004)
 #define WAD_BASE  ((const uint8_t*)0x11000000)
+
+/* Fixed DDR3 Savegame RAM-Disk (6 save slots + 1 temp slot, 256 KB each @ 0x16100000) */
+#define DOOM_SAV_BASE       0x16100000U
+#define DOOM_SAV_SLOT_SIZE  0x00040000U /* 256 KB per slot */
+#define DOOM_SAV_SLOTS      7           /* 0..5 = doomsav0..5.dsg, 6 = temp.dsg */
+#define DOOM_SAV_HDR_SIZE   8U
+#define DOOM_SAV_MAX_DATA   (DOOM_SAV_SLOT_SIZE - DOOM_SAV_HDR_SIZE)
+#define DOOM_SAV_MAGIC      0x56415344U /* "DSAV" */
 
 #define SCREEN_W  320
 #define SCREEN_H  180
@@ -38,8 +47,40 @@ static uint32_t detect_wad_size(void) {
     return 0;
 }
 
+static int sav_slot_from_name(const char *name) {
+    if (!name) return -1;
+    if (strstr(name, "temp.dsg") || strstr(name, "TEMP.DSG")) {
+        return 6;
+    }
+    const char *p = strstr(name, "doomsav");
+    if (!p) p = strstr(name, "DOOMSAV");
+    if (p) {
+        char d = p[7];
+        if (d >= '0' && d <= '5') {
+            return (int)(d - '0');
+        }
+    }
+    return -1;
+}
+
+static uint32_t *sav_hdr(int slot) {
+    return (uint32_t *)(DOOM_SAV_BASE + (uint32_t)slot * DOOM_SAV_SLOT_SIZE);
+}
+
+static uint8_t *sav_data(int slot) {
+    return (uint8_t *)(DOOM_SAV_BASE + (uint32_t)slot * DOOM_SAV_SLOT_SIZE + DOOM_SAV_HDR_SIZE);
+}
+
+typedef struct {
+    int      open;
+    int      slot;
+    uint32_t pos;
+} SavFd;
+
+static SavFd sav_fds[4]; /* fd 4..7 */
+
 int _open(const char *name, int flags, int mode) {
-    (void)flags; (void)mode;
+    (void)mode;
     if (strstr(name, ".wad") || strstr(name, ".WAD")) {
         wad_size = detect_wad_size();
         if (wad_size == 0) {
@@ -50,12 +91,39 @@ int _open(const char *name, int flags, int mode) {
         wad_open = 1;
         return 3;
     }
+    int slot = sav_slot_from_name(name);
+    if (slot >= 0) {
+        int write_mode = (flags & (O_WRONLY | O_RDWR | O_CREAT | O_TRUNC)) != 0;
+        uint32_t *hdr = sav_hdr(slot);
+        if (!write_mode) {
+            if (hdr[0] != DOOM_SAV_MAGIC || hdr[1] > DOOM_SAV_MAX_DATA) {
+                errno = ENOENT;
+                return -1;
+            }
+        } else {
+            if ((flags & O_TRUNC) || hdr[0] != DOOM_SAV_MAGIC) {
+                hdr[0] = DOOM_SAV_MAGIC;
+                hdr[1] = 0U;
+            }
+        }
+        for (int i = 0; i < 4; i++) {
+            if (!sav_fds[i].open) {
+                sav_fds[i].open = 1;
+                sav_fds[i].slot = slot;
+                sav_fds[i].pos  = 0U;
+                return 4 + i;
+            }
+        }
+        errno = EMFILE;
+        return -1;
+    }
     errno = ENOENT;
     return -1;
 }
 
 int _close(int fd) {
     if (fd == 3) wad_open = 0;
+    else if (fd >= 4 && fd < 8) sav_fds[fd - 4].open = 0;
     return 0;
 }
 
@@ -66,6 +134,16 @@ int _read(int fd, char *buf, int len) {
         uint32_t n = ((uint32_t)len < avail) ? (uint32_t)len : avail;
         memcpy(buf, WAD_BASE + wad_pos, n);
         wad_pos += n;
+        return (int)n;
+    }
+    if (fd >= 4 && fd < 8 && sav_fds[fd - 4].open) {
+        SavFd *sf = &sav_fds[fd - 4];
+        uint32_t sz = sav_hdr(sf->slot)[1];
+        if (sf->pos >= sz) return 0;
+        uint32_t avail = sz - sf->pos;
+        uint32_t n = ((uint32_t)len < avail) ? (uint32_t)len : avail;
+        memcpy(buf, sav_data(sf->slot) + sf->pos, n);
+        sf->pos += n;
         return (int)n;
     }
     return 0;
@@ -82,6 +160,18 @@ int _lseek(int fd, int offset, int whence) {
         wad_pos = (uint32_t)next;
         return (int)wad_pos;
     }
+    if (fd >= 4 && fd < 8 && sav_fds[fd - 4].open) {
+        SavFd *sf = &sav_fds[fd - 4];
+        uint32_t sz = sav_hdr(sf->slot)[1];
+        int32_t next = (int32_t)sf->pos;
+        if (whence == 0) next = offset;
+        else if (whence == 1) next = (int32_t)sf->pos + offset;
+        else if (whence == 2) next = (int32_t)sz + offset;
+        if (next < 0) next = 0;
+        if ((uint32_t)next > DOOM_SAV_MAX_DATA) next = (int32_t)DOOM_SAV_MAX_DATA;
+        sf->pos = (uint32_t)next;
+        return (int)sf->pos;
+    }
     return -1;
 }
 
@@ -90,6 +180,9 @@ int _fstat(int fd, struct stat *st) {
     if (fd == 3 && wad_open) {
         st->st_mode = S_IFREG;
         st->st_size = (off_t)wad_size;
+    } else if (fd >= 4 && fd < 8 && sav_fds[fd - 4].open) {
+        st->st_mode = S_IFREG;
+        st->st_size = (off_t)sav_hdr(sav_fds[fd - 4].slot)[1];
     } else {
         st->st_mode = S_IFCHR;
     }
@@ -97,7 +190,56 @@ int _fstat(int fd, struct stat *st) {
 }
 
 int _isatty(int fd) { return (fd <= 2) ? 1 : 0; }
-int _write(int fd, char *buf, int len) { (void)fd; (void)buf; return len; }
+
+int _write(int fd, char *buf, int len) {
+    if (fd >= 4 && fd < 8 && sav_fds[fd - 4].open) {
+        SavFd *sf = &sav_fds[fd - 4];
+        if (sf->pos >= DOOM_SAV_MAX_DATA) return 0;
+        uint32_t avail = DOOM_SAV_MAX_DATA - sf->pos;
+        uint32_t n = ((uint32_t)len < avail) ? (uint32_t)len : avail;
+        memcpy(sav_data(sf->slot) + sf->pos, buf, n);
+        sf->pos += n;
+        uint32_t *hdr = sav_hdr(sf->slot);
+        hdr[0] = DOOM_SAV_MAGIC;
+        if (sf->pos > hdr[1]) hdr[1] = sf->pos;
+        return (int)n;
+    }
+    (void)buf;
+    return len;
+}
+
+int _unlink(const char *name) {
+    int slot = sav_slot_from_name(name);
+    if (slot >= 0) {
+        sav_hdr(slot)[0] = 0U;
+        sav_hdr(slot)[1] = 0U;
+        return 0;
+    }
+    errno = ENOENT;
+    return -1;
+}
+
+int rename(const char *oldpath, const char *newpath) {
+    int src = sav_slot_from_name(oldpath);
+    int dst = sav_slot_from_name(newpath);
+    if (src < 0 || dst < 0) {
+        errno = ENOENT;
+        return -1;
+    }
+    uint32_t *shdr = sav_hdr(src);
+    if (shdr[0] != DOOM_SAV_MAGIC || shdr[1] > DOOM_SAV_MAX_DATA) {
+        errno = ENOENT;
+        return -1;
+    }
+    uint32_t sz = shdr[1];
+    memcpy(sav_data(dst), sav_data(src), sz);
+    uint32_t *dhdr = sav_hdr(dst);
+    dhdr[0] = DOOM_SAV_MAGIC;
+    dhdr[1] = sz;
+    shdr[0] = 0U;
+    shdr[1] = 0U;
+    return 0;
+}
 void _exit(int status) { (void)status; while (1) {} }
 int _kill(int pid, int sig) { (void)pid; (void)sig; errno = EINVAL; return -1; }
 int _getpid(void) { return 1; }

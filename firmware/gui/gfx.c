@@ -345,9 +345,39 @@ static void draw_icon_pong(int x, int y, int w, int h, int dimmed) {
     gfx_fill_rect(x + w - 18, y + 5, 3, 4, pick(RGB332(7, 7, 3), dimmed));
 }
 
+static void draw_icon_gameboy(int x, int y, int w, int h, int dimmed) {
+    /* Classic DMG shell */
+    gfx_fill_rect(x, y, w, h, pick(RGB332(1, 1, 2), dimmed));
+    int bx = x + w / 5;
+    int by = y + 5;
+    int bw = (w * 3) / 5;
+    int bh = h - 10;
+    gfx_fill_rect(bx, by, bw, bh, pick(RGB332(5, 5, 2), dimmed));
+    /* Dark screen bezel + olive LCD */
+    int sx = bx + 4;
+    int sy = by + 4;
+    int sw = bw - 8;
+    int sh = (bh * 45) / 100;
+    gfx_fill_rect(sx, sy, sw, sh, pick(RGB332(2, 2, 2), dimmed));
+    gfx_fill_rect(sx + 3, sy + 3, sw - 6, sh - 6, pick(RGB332(4, 6, 1), dimmed));
+    /* Red power LED */
+    gfx_fill_rect(sx + 1, sy + sh / 2 - 1, 2, 2, pick(RGB332(7, 1, 0), dimmed));
+    /* D-pad */
+    int dx = bx + 6;
+    int dy = sy + sh + 8;
+    gfx_fill_rect(dx + 3, dy, 3, 9, pick(RGB332(1, 1, 1), dimmed));
+    gfx_fill_rect(dx, dy + 3, 9, 3, pick(RGB332(1, 1, 1), dimmed));
+    /* Magenta A/B buttons */
+    int ax = bx + bw - 10;
+    int ay = dy + 1;
+    gfx_fill_rect(ax, ay, 4, 4, pick(RGB332(6, 0, 2), dimmed));
+    gfx_fill_rect(ax - 6, ay + 4, 4, 4, pick(RGB332(6, 0, 2), dimmed));
+}
+
 void gfx_draw_card_icon(int icon_id, int x, int y, int w, int h, int dimmed) {
     switch (icon_id) {
         case ICON_DOOM:       draw_icon_doom(x, y, w, h, dimmed);       break;
+        case ICON_GAMEBOY:    draw_icon_gameboy(x, y, w, h, dimmed);    break;
         case ICON_BAD_APPLE:  draw_icon_bad_apple(x, y, w, h, dimmed);  break;
         case ICON_RAYCAST:    draw_icon_raycast(x, y, w, h, dimmed);    break;
         case ICON_MANDELBROT: draw_icon_mandelbrot(x, y, w, h, dimmed); break;
