@@ -10,9 +10,10 @@ FPS = 30
 FRAME_MS = 33
 BAPP_MAGIC = 0x42415050
 BAPP_AUDIO_MAGIC = 0x31414142  # "BAA1"
-AUDIO_SAMPLE_RATE = 8000
+AUDIO_SAMPLE_RATE = 48014
 AUDIO_FMT_IMA_ADPCM = 1
-MAX_SAFE_BAPP_BYTES = 8 * 1024 * 1024  # 0x13000000..0x137FFFFF before GBC ROM @ 0x13800000
+AUDIO_FMT_S16_STEREO = 3
+MAX_SAFE_BAPP_BYTES = 64 * 1024 * 1024  # 0x19000000..0x1CFFFFFF (64 MB loader limit in BOOT.BIN)
 FFMPEG = r"C:\ffmpeg\bin\ffmpeg.exe"
 
 IMA_INDEX_TABLE = (-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8)
@@ -91,14 +92,14 @@ def encode_ima_adpcm(pcm_s16le: bytes) -> tuple[bytes, int]:
     return bytes(out), num_samples
 
 
-def extract_audio_adpcm(input_mp4: Path) -> tuple[bytes, int]:
-    """Extract mono 8 kHz PCM via ffmpeg and compress as 4-bit IMA-ADPCM."""
+def extract_audio_s16_stereo(input_mp4: Path) -> tuple[bytes, int]:
+    """Extract full-length lossless 16-bit stereo PCM at native 48,014 Hz."""
     cmd = [
         FFMPEG,
         "-v", "error",
         "-i", str(input_mp4),
         "-vn",
-        "-ac", "1",
+        "-ac", "2",
         "-ar", str(AUDIO_SAMPLE_RATE),
         "-f", "s16le",
         "pipe:1",
@@ -107,9 +108,10 @@ def extract_audio_adpcm(input_mp4: Path) -> tuple[bytes, int]:
         res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
     except OSError:
         return b"", 0
-    if res.returncode != 0 or len(res.stdout) < 2:
+    if res.returncode != 0 or len(res.stdout) < 4:
         return b"", 0
-    return encode_ima_adpcm(res.stdout)
+    num_frames = len(res.stdout) // 4
+    return res.stdout[: num_frames * 4], num_frames
 
 
 def encode_video(input_mp4: Path, output_bin: Path):
@@ -133,8 +135,8 @@ def encode_video(input_mp4: Path, output_bin: Path):
         if len(raw) < NUM_PIXELS:
             break
 
-        # Threshold to 1-bit (0 or 1)
-        cur = bytes(1 if b >= 128 else 0 for b in raw)
+        # Quantize to 4-level anti-aliased grayscale (0=black, 1=dark gray, 2=light gray, 3=white)
+        cur = bytes(b >> 6 for b in raw)
 
         i = 0
         while i < NUM_PIXELS:
@@ -148,11 +150,11 @@ def encode_video(input_mp4: Path, output_bin: Path):
             else:
                 val = cur[i]
                 run = 1
-                limit = min(i + 64, NUM_PIXELS)
+                limit = min(i + 32, NUM_PIXELS)
                 while i + run < limit and cur[i + run] == val and cur[i + run] != prev[i + run]:
                     run += 1
-                base = 0xC0 if val else 0x80
-                out.append(base | (run - 1))  # 0x80..0xBF black, 0xC0..0xFF white
+                # 0x80..0x9F=black, 0xA0..0xBF=dark gray, 0xC0..0xDF=light gray, 0xE0..0xFF=white (1..32 px)
+                out.append(0x80 | (val << 5) | (run - 1))
                 i += run
 
         prev[:] = cur
@@ -164,7 +166,7 @@ def encode_video(input_mp4: Path, output_bin: Path):
     if proc.returncode != 0 or num_frames == 0:
         sys.exit(f"ffmpeg failed with code {proc.returncode}, frames={num_frames}")
 
-    adpcm_bytes, num_audio_samples = extract_audio_adpcm(input_mp4)
+    pcm_bytes, num_audio_samples = extract_audio_s16_stereo(input_mp4)
     audio_offset = 0
     payload = bytearray(out)
 
@@ -177,10 +179,10 @@ def encode_video(input_mp4: Path, output_bin: Path):
             BAPP_AUDIO_MAGIC,
             AUDIO_SAMPLE_RATE,
             num_audio_samples,
-            AUDIO_FMT_IMA_ADPCM,
+            AUDIO_FMT_S16_STEREO,
         )
         payload.extend(audio_hdr)
-        payload.extend(adpcm_bytes)
+        payload.extend(pcm_bytes)
 
     header = struct.pack("<IIII", BAPP_MAGIC, num_frames, FRAME_MS, audio_offset)
     total_bytes = len(header) + len(payload)
@@ -188,11 +190,11 @@ def encode_video(input_mp4: Path, output_bin: Path):
 
     if total_bytes > MAX_SAFE_BAPP_BYTES:
         print(
-            f"[WARNING] Output ({total_bytes / (1024 * 1024):.2f} MB) exceeds 8 MB slot "
-            "(0x13000000..0x137FFFFF before GBC ROM @ 0x13800000)!"
+            f"[WARNING] Output ({total_bytes / (1024 * 1024):.2f} MB) exceeds 64 MB slot "
+            "(0x19000000..0x1CFFFFFF)!"
         )
     audio_desc = (
-        f" + IMA-ADPCM {AUDIO_SAMPLE_RATE}Hz ({len(adpcm_bytes) / 1024:.1f} KB)"
+        f" + Lossless 16-bit Stereo PCM {AUDIO_SAMPLE_RATE}Hz ({len(pcm_bytes) / (1024 * 1024):.2f} MB)"
         if audio_offset
         else " (video only, no audio stream)"
     )

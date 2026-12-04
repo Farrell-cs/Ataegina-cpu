@@ -14,7 +14,7 @@
 
 /* DDR3 Asset Addresses */
 #define DOOM_WAD_ADDR       0x11000000U
-#define BAD_APPLE_DATA_ADDR 0x13000000U
+#define BAD_APPLE_DATA_ADDR 0x19000000U
 #define GBC_ROM_ADDR        0x13800000U
 #define GB_ROM_ADDR         0x14000000U
 

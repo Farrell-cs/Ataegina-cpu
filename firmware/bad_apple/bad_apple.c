@@ -15,9 +15,10 @@
 #define NUM_PIXELS       (SCREEN_W * SCREEN_H)
 #define BAPP_MAGIC       0x42415050U
 #define BAPP_AUDIO_MAGIC 0x31414142U /* "BAA1" */
-#define BAPP_FMT_ADPCM   1U
-#define BAPP_FMT_U8PCM   2U
-#define OUT_SAMPLE_RATE  48014U
+#define BAPP_FMT_ADPCM      1U
+#define BAPP_FMT_U8PCM      2U
+#define BAPP_FMT_S16_STEREO 3U
+#define OUT_SAMPLE_RATE     48014U
 
 typedef struct {
     uint32_t magic;
@@ -53,7 +54,8 @@ static const uint8_t *g_aud_data     = 0;
 static uint32_t       g_aud_fmt      = 0U;
 static uint32_t       g_aud_total    = 0U;
 static uint32_t       g_aud_idx      = 0U;
-static uint32_t       g_aud_pos_fp   = 0U;
+static uint32_t       g_aud_sample_pos = 0U;
+static uint32_t       g_aud_frac     = 0U;
 static uint32_t       g_aud_step_fp  = 0U;
 static int32_t        g_adpcm_pred   = 0;
 static int32_t        g_adpcm_index  = 0;
@@ -137,13 +139,14 @@ static int32_t decode_sample_at(uint32_t idx) {
 }
 
 static void ba_audio_reset(const BappHeader *hdr) {
-    g_has_embedded = 0;
-    g_aud_data     = 0;
-    g_aud_fmt      = 0U;
-    g_aud_total    = 0U;
-    g_aud_idx      = 0U;
-    g_aud_pos_fp   = 0U;
-    g_aud_step_fp  = 0U;
+    g_has_embedded   = 0;
+    g_aud_data       = 0;
+    g_aud_fmt        = 0U;
+    g_aud_total      = 0U;
+    g_aud_idx        = 0U;
+    g_aud_sample_pos = 0U;
+    g_aud_frac       = 0U;
+    g_aud_step_fp    = 0U;
     g_adpcm_pred   = 0;
     g_adpcm_index  = 0;
     g_cur_sample   = 0;
@@ -159,7 +162,7 @@ static void ba_audio_reset(const BappHeader *hdr) {
         if (ah->audio_magic == BAPP_AUDIO_MAGIC &&
             ah->sample_rate > 0U &&
             ah->num_samples > 0U &&
-            (ah->format == BAPP_FMT_ADPCM || ah->format == BAPP_FMT_U8PCM)) {
+            (ah->format == BAPP_FMT_ADPCM || ah->format == BAPP_FMT_U8PCM || ah->format == BAPP_FMT_S16_STEREO)) {
             g_has_embedded = 1;
             g_aud_data     = VIDEO_BASE + hdr->audio_offset + sizeof(BappAudioHeader);
             g_aud_fmt      = ah->format;
@@ -168,9 +171,11 @@ static void ba_audio_reset(const BappHeader *hdr) {
             if (g_aud_step_fp == 0U) {
                 g_aud_step_fp = 1U;
             }
-            g_cur_sample  = decode_sample_at(0U);
-            g_next_sample = decode_sample_at(1U);
-            g_aud_idx     = 1U;
+            if (ah->format != BAPP_FMT_S16_STEREO) {
+                g_cur_sample  = decode_sample_at(0U);
+                g_next_sample = decode_sample_at(1U);
+                g_aud_idx     = 1U;
+            }
         }
     }
 }
@@ -216,7 +221,18 @@ static void ba_audio_pump(int paused) {
             continue;
         }
         if (g_has_embedded) {
-            uint32_t target = g_aud_pos_fp >> 16;
+            if (g_aud_fmt == BAPP_FMT_S16_STEREO) {
+                if (g_aud_sample_pos < g_aud_total) {
+                    const int16_t *pcm = (const int16_t *)g_aud_data;
+                    uint32_t off = g_aud_sample_pos << 1;
+                    audio_pcm_push_sample(pcm[off], pcm[off + 1U]);
+                    g_aud_sample_pos++;
+                } else {
+                    audio_pcm_push_sample(0, 0);
+                }
+                continue;
+            }
+            uint32_t target = g_aud_sample_pos;
             while (g_aud_idx <= target && g_aud_idx <= g_aud_total) {
                 g_cur_sample = g_next_sample;
                 g_aud_idx++;
@@ -224,9 +240,11 @@ static void ba_audio_pump(int paused) {
             }
             int32_t s = 0;
             if (target < g_aud_total) {
-                int32_t frac = (int32_t)(g_aud_pos_fp & 0xFFFFU);
+                int32_t frac = (int32_t)g_aud_frac;
                 s = g_cur_sample + (((g_next_sample - g_cur_sample) * frac) >> 16);
-                g_aud_pos_fp += g_aud_step_fp;
+                g_aud_frac += g_aud_step_fp;
+                g_aud_sample_pos += (g_aud_frac >> 16);
+                g_aud_frac &= 0xFFFFU;
             }
             audio_pcm_push_sample((int16_t)s, (int16_t)s);
         } else {
@@ -293,8 +311,9 @@ int main(void) {
                     /* Skip 1..128 unchanged pixels */
                     dst += (cmd + 1U);
                 } else {
-                    uint8_t color = (cmd & 0x40U) ? 0xFF : 0x00;
-                    uint32_t cnt  = (cmd & 0x3FU) + 1U;
+                    static const uint8_t GRAY4_LUT[4] = { 0x00U, 0x49U, 0xB6U, 0xFFU };
+                    uint8_t color = GRAY4_LUT[(cmd >> 5) & 3U];
+                    uint32_t cnt  = (cmd & 0x1FU) + 1U;
                     while (cnt >= 4U) {
                         dst[0] = color;
                         dst[1] = color;

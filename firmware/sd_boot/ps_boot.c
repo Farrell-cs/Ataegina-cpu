@@ -298,8 +298,8 @@ int main(void) {
         load_file_to_ddr("0:/doom.bin",       0x12000000U, 0x01000000U, NULL);
 
         load_file_to_ddr("0:/doom1.wad",      0x11000000U, 0x01000000U, NULL);
-        if (load_file_to_ddr("0:/bad_apple.bapp", 0x13000000U, 0x01000000U, NULL) != 0) {
-            load_file_to_ddr("0:/bad_apple_video.bin", 0x13000000U, 0x01000000U, NULL);
+        if (load_file_to_ddr("0:/bad_apple.bapp", 0x19000000U, 0x04000000U, NULL) != 0) {
+            load_file_to_ddr("0:/bad_apple_video.bin", 0x19000000U, 0x04000000U, NULL);
         }
 
         /* Load GBC ROM from 0:/gbc/ (or fallback to first ROM in 0:/gb/) at 0x13800000 */

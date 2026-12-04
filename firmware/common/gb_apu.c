@@ -91,7 +91,8 @@ static inline uint32_t pulse_calc_inc(uint16_t raw_freq) {
     if (period == 0U) {
         period = 1U;
     }
-    return (0x57590C2BU / period) << 3;
+    /* Synthesized at 24,007 Hz (2x duplicated to 48,014 Hz FIFO) for 2x lower CPU load */
+    return (0x57590C2BU / period) << 4;
 }
 
 static inline uint32_t wave_calc_inc(uint16_t raw_freq) {
@@ -99,7 +100,7 @@ static inline uint32_t wave_calc_inc(uint16_t raw_freq) {
     if (period == 0U) {
         period = 1U;
     }
-    return (0x2BAC8615U / period) << 3;
+    return (0x2BAC8615U / period) << 4;
 }
 
 static inline uint32_t noise_calc_inc(uint8_t nr43) {
@@ -111,7 +112,7 @@ static inline uint32_t noise_calc_inc(uint8_t nr43) {
     if (div == 0U) {
         return 0U;
     }
-    return 2862544U / div;
+    return (2862544U << 1) / div;
 }
 
 static void apu_power_off(void) {
@@ -385,7 +386,7 @@ static void render_sample(int16_t *out_l, int16_t *out_r) {
         return;
     }
 
-    g_fs_acc += 512U;
+    g_fs_acc += 1024U; /* 2x step at 24,007 Hz */
     if (g_fs_acc >= 48014U) {
         g_fs_acc -= 48014U;
         step_frame_sequencer();
@@ -454,6 +455,11 @@ void gb_apu_pump(uint32_t max_samples) {
         int16_t l, r;
         render_sample(&l, &r);
         audio_pcm_push_sample(l, r);
-        max_samples--;
+        if (max_samples > 1U) {
+            audio_pcm_push_sample(l, r);
+            max_samples -= 2U;
+        } else {
+            max_samples = 0U;
+        }
     }
 }

@@ -195,11 +195,11 @@ def main():
         FW_DIR,
     )
 
-    # 5. Bad Apple player (0x10800000, video stream at 0x13000000)
+    # 5. Bad Apple player (0x10800000, HD video+audio stream at 0x19000000)
     build_binary(
         gcc, objcopy, "bad_apple", 0x10800000, "2M",
         [crt0, str(FW_DIR / "common" / "audio_pcm.c"), str(BAPP_DIR / "bad_apple.c")],
-        [*bare_cflags, "-I../common", "-DVIDEO_BASE_ADDR=0x13000000U"],
+        [*bare_cflags, "-I../common", "-DVIDEO_BASE_ADDR=0x19000000U"],
         ["-lgcc"],
         BAPP_DIR,
     )
@@ -295,9 +295,9 @@ def main():
         tcl_lines.append("# dow -data firmware/doom/doom1.wad 0x11000000   ;# Place doom1.wad here to enable DOOM")
 
     if bapp_data is not None:
-        tcl_lines.append(f"dow -data {rel(bapp_data)} 0x13000000")
+        tcl_lines.append(f"dow -data {rel(bapp_data)} 0x19000000")
     else:
-        tcl_lines.append("# dow -data firmware/bad_apple/bad_apple.bapp 0x13000000 ;# Encode video to enable Bad Apple")
+        tcl_lines.append("# dow -data firmware/bad_apple/bad_apple.bapp 0x19000000 ;# Encode video to enable Bad Apple")
 
     if gbc_rom is not None:
         tcl_lines.append(f'dow -data "{rel(gbc_rom)}" 0x13800000')
