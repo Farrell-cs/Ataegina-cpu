@@ -14,6 +14,14 @@ entity CPU_Top is
         btn           : in  std_logic_vector(2 downto 0) := "000";
         uart_rx       : in  std_logic := '1';
         led           : out std_logic_vector(3 downto 0);
+        sw_mute       : in  std_logic := '0';
+        ac_mclk       : out std_logic;
+        ac_bclk       : out std_logic;
+        ac_pblrc      : out std_logic;
+        ac_pbdat      : out std_logic;
+        ac_muten      : out std_logic;
+        ac_scl        : inout std_logic := 'Z';
+        ac_sda        : inout std_logic := 'Z';
         hdmi_clk_p    : out std_logic;
         hdmi_clk_n    : out std_logic;
         hdmi_data_p   : out std_logic_vector(2 downto 0);
@@ -196,6 +204,12 @@ architecture Structural of CPU_Top is
     signal loader_addr   : std_logic_vector(31 downto 0) := (others => '0');
     signal loader_wdata  : std_logic_vector(31 downto 0) := (others => '0');
     signal heartbeat_cnt : unsigned(25 downto 0) := (others => '0');
+
+    -- Audio Subsystem Control (PC-range game detection + MMIO 0x80020000)
+    signal auto_track_sel  : std_logic_vector(1 downto 0) := "00";
+    signal audio_mmio_ctrl : std_logic_vector(3 downto 0) := "0000"; -- [1:0]=track, [2]=mute, [3]=override
+    signal audio_track_sel : std_logic_vector(1 downto 0);
+    signal audio_init_done : std_logic;
 
 begin
 
@@ -565,7 +579,7 @@ begin
     dmem_write <= ex_mem_mem_write when (ex_mem_exec_result(31) = '0' and dmem_in_ddr = '0' and global_stall = '0') else '0';
     dmem_read  <= ex_mem_mem_read  when (ex_mem_exec_result(31) = '0' and dmem_in_ddr = '0') else '0';
 
-    vram_we   <= ex_mem_mem_write when (ex_mem_exec_result(31) = '1' and ex_mem_exec_result(16) = '0' and cpu_rst = '0' and global_stall = '0') else '0';
+    vram_we   <= ex_mem_mem_write when (ex_mem_exec_result(31) = '1' and ex_mem_exec_result(17) = '0' and ex_mem_exec_result(16) = '0' and cpu_rst = '0' and global_stall = '0') else '0';
     vram_addr <= ex_mem_exec_result(15 downto 0);
     vram_din  <= ex_mem_rs2_data(7 downto 0);
 
@@ -586,10 +600,12 @@ begin
         end if;
     end process;
 
-    process(ex_mem_exec_result, dmem_read_data, vram_dout, btn_sync, ms_counter, dmem_in_ddr, axi_dmem_rdata)
+    process(ex_mem_exec_result, dmem_read_data, vram_dout, btn_sync, ms_counter, audio_mmio_ctrl, dmem_in_ddr, axi_dmem_rdata)
     begin
         if ex_mem_exec_result(31) = '1' then
-            if ex_mem_exec_result(16) = '1' then
+            if ex_mem_exec_result(17) = '1' then
+                mem_read_data <= X"0000000" & audio_mmio_ctrl;
+            elsif ex_mem_exec_result(16) = '1' then
                 if ex_mem_exec_result(2) = '1' then
                     mem_read_data <= std_logic_vector(ms_counter);
                 else
@@ -680,6 +696,58 @@ begin
             clk_n      => hdmi_clk_n,
             data_p     => hdmi_data_p,
             data_n     => hdmi_data_n
+        );
+
+    -- Automatic track selection by active PC memory slot (plus 0x80020000 MMIO override)
+    process(cpu_clk)
+    begin
+        if rising_edge(cpu_clk) then
+            if cpu_rst = '1' then
+                auto_track_sel  <= "00";
+                audio_mmio_ctrl <= "0000";
+            else
+                if pc_out(31 downto 24) = X"12" then
+                    auto_track_sel <= "01"; -- DOOM
+                else
+                    case pc_out(31 downto 20) is
+                        when X"000" | X"100" | X"101" =>
+                            auto_track_sel <= "00"; -- Boot / Ataegina OS Menu
+                        when X"104" | X"105" =>
+                            auto_track_sel <= "01"; -- Raycaster
+                        when X"10A" | X"10B" | X"10C" | X"10D" =>
+                            auto_track_sel <= "10"; -- GBC / Game Boy
+                        when X"102" | X"103" | X"106" | X"107" | X"108" | X"109" =>
+                            auto_track_sel <= "11"; -- Pong / Mandelbrot / Bad Apple
+                        when others =>
+                            null;
+                    end case;
+                end if;
+
+                if ex_mem_mem_write = '1' and ex_mem_exec_result(31) = '1' and
+                   ex_mem_exec_result(17) = '1' and global_stall = '0' then
+                    audio_mmio_ctrl <= ex_mem_rs2_data(3 downto 0);
+                end if;
+            end if;
+        end if;
+    end process;
+
+    audio_track_sel <= audio_mmio_ctrl(1 downto 0) when audio_mmio_ctrl(3) = '1' else auto_track_sel;
+
+    u_audio: entity work.Audio_Top
+        port map(
+            clk         => cpu_clk,
+            rst         => cpu_rst,
+            sw_mute     => sw_mute,
+            track_sel   => audio_track_sel,
+            mmio_mute   => audio_mmio_ctrl(2),
+            init_done_o => audio_init_done,
+            ac_mclk     => ac_mclk,
+            ac_bclk     => ac_bclk,
+            ac_pblrc    => ac_pblrc,
+            ac_pbdat    => ac_pbdat,
+            ac_muten    => ac_muten,
+            ac_scl      => ac_scl,
+            ac_sda      => ac_sda
         );
 
     -- MEM/WB Pipeline Register
