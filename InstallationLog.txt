@@ -1,7 +1,0 @@
-************************************* Invoked: Fri Dec 4 08:10:45 2026
-[0] Arguments: C:\Users\kentu\AppData\Local\Temp\WinGet\MSYS2.MSYS2.20260927\msys2-x86_64-20260927.exe, install, --confirm-command, --root, C:\msys64
-[16] Operations sanity check succeeded.
-[36] Using metadata cache from "C:/Users/kentu/AppData/Local/cache\\qt-installer-framework\\d75f1c19-3379-3717-ae8d-1404b51494a9"
-[36] Found 0 cached items.
-[55] Loaded control script ":/metadata/installer-config/control_js"
-[57] TargetDirectoryInUse : Error : The directory you selected already exists and contains an installation. Choose a different target for installation.
