@@ -1,5 +1,5 @@
 """
-Build all Ataegina Console DDR3 slots (Home OS + 5 games) into firmware/gui/dist/
+Build all Ataegina Console DDR3 slots (Home OS + 6 games) into firmware/gui/dist/
 and generate an xsdb TCL script (load_all.tcl) to load everything in one command.
 """
 
@@ -14,6 +14,7 @@ GUI_DIR = Path(__file__).resolve().parent
 FW_DIR = GUI_DIR.parent
 DOOM_DIR = FW_DIR / "doom"
 BAPP_DIR = FW_DIR / "bad_apple"
+GBC_DIR = FW_DIR / "gbc"
 GB_DIR = FW_DIR / "gameboy"
 PS_KBD_DIR = FW_DIR / "ps_kbd"
 DIST_DIR = GUI_DIR / "dist"
@@ -203,9 +204,18 @@ def main():
         BAPP_DIR,
     )
 
-    # 5b. Game Boy Emulator (Peanut-GB, 0x10A00000, multi-ROM slots at 0x14000000+)
+    # 5b. Game Boy Color emulator (Walnut-CGB, 0x10A00000, .gbc/.gb ROM at 0x13800000)
     build_binary(
-        gcc, objcopy, "gameboy", 0x10A00000, "2M",
+        gcc, objcopy, "gbc", 0x10A00000, "2M",
+        [crt0, str(GBC_DIR / "gbc_ui.c"), str(GBC_DIR / "gbc.c")],
+        [*bare_cflags, "-O3", "-I../common", "-DGBC_ROM_ADDR=0x13800000U"],
+        ["-lgcc"],
+        GBC_DIR,
+    )
+
+    # 5c. Game Boy Emulator (Peanut-GB, 0x10C00000, multi-ROM slots at 0x14000000+)
+    build_binary(
+        gcc, objcopy, "gameboy", 0x10C00000, "2M",
         [crt0, str(GUI_DIR / "gfx.c"), str(GB_DIR / "gb_riscv.c")],
         ["-O3", "-flto", *bare_cflags, "-I../common", "-I../gui"],
         ["-lgcc"],
@@ -247,6 +257,8 @@ def main():
     bapp_data_candidates = list(BAPP_DIR.glob("*.bapp")) + [BAPP_DIR / "bad_apple_video.bin"]
     bapp_data = next((p for p in bapp_data_candidates if p.exists()), None)
     gb_roms = sorted(GB_DIR.glob("*.gb"))[:16]
+    gbc_rom_candidates = sorted(GBC_DIR.glob("*.gbc")) + sorted(GBC_DIR.glob("*.gb"))
+    gbc_rom = next((p for p in gbc_rom_candidates if p.exists()), None)
 
     tcl_lines = [
         "# Ataegina Console - XSDB Multi-Game Loader",
@@ -258,7 +270,8 @@ def main():
         f"dow -data {rel(DIST_DIR / 'raycast.bin')}    0x10400000",
         f"dow -data {rel(DIST_DIR / 'mandelbrot.bin')} 0x10600000",
         f"dow -data {rel(DIST_DIR / 'bad_apple.bin')}  0x10800000",
-        f"dow -data {rel(DIST_DIR / 'gameboy.bin')}    0x10A00000",
+        f"dow -data {rel(DIST_DIR / 'gbc.bin')}        0x10A00000",
+        f"dow -data {rel(DIST_DIR / 'gameboy.bin')}    0x10C00000",
         f"dow -data {rel(DIST_DIR / 'doom.bin')}       0x12000000",
         "",
         "# Game Assets",
@@ -273,10 +286,15 @@ def main():
     else:
         tcl_lines.append("# dow -data firmware/bad_apple/bad_apple.bapp 0x13000000 ;# Encode video to enable Bad Apple")
 
+    if gbc_rom is not None:
+        tcl_lines.append(f'dow -data "{rel(gbc_rom)}" 0x13800000')
+    else:
+        tcl_lines.append("# dow -data firmware/gbc/game.gbc 0x13800000     ;# Place a .gbc or .gb ROM in firmware/gbc/")
+
     if gb_roms:
         for idx, rom_path in enumerate(gb_roms):
             slot_addr = 0x14000000 + idx * 0x00200000
-            tcl_lines.append(f"dow -data {rel(rom_path)} 0x{slot_addr:08X}")
+            tcl_lines.append(f'dow -data "{rel(rom_path)}" 0x{slot_addr:08X}')
     else:
         tcl_lines.append("# dow -data firmware/gameboy/game.gb 0x14000000  ;# Place up to 16 .gb ROMs in firmware/gameboy/")
 

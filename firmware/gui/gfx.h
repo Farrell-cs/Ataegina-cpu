@@ -32,6 +32,7 @@
 /* Game IDs for built-in card art */
 enum {
     ICON_DOOM = 0,
+    ICON_GBC,
     ICON_GAMEBOY,
     ICON_BAD_APPLE,
     ICON_RAYCAST,

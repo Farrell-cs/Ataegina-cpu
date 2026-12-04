@@ -2,7 +2,7 @@ ENTRY(_start)
 
 MEMORY
 {
-    DDR (rwx) : ORIGIN = 0x10A00000, LENGTH = 2M
+    DDR (rwx) : ORIGIN = 0x10C00000, LENGTH = 2M
 }
 
 SECTIONS

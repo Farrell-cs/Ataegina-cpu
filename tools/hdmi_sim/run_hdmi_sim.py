@@ -213,11 +213,18 @@ def default_ddr_load_spec():
         (dist_dir / "raycast.bin",    0x10400000),
         (dist_dir / "mandelbrot.bin", 0x10600000),
         (dist_dir / "bad_apple.bin",  0x10800000),
-        (dist_dir / "gameboy.bin",    0x10A00000),
+        (dist_dir / "gbc.bin",        0x10A00000),
+        (dist_dir / "gameboy.bin",    0x10C00000),
         (dist_dir / "doom.bin",       0x12000000),
         (FW_DIR / "doom" / "doom1.wad", 0x11000000),
         (FW_DIR / "bad_apple" / "bad_apple.bapp", 0x13000000),
     ]
+    gbc_rom = next(
+        (p for p in (sorted((FW_DIR / "gbc").glob("*.gbc")) + sorted((FW_DIR / "gbc").glob("*.gb"))) if p.exists()),
+        None,
+    )
+    if gbc_rom is not None:
+        candidates.append((gbc_rom, 0x13800000))
     gb_dir = FW_DIR / "gameboy"
     if gb_dir.is_dir():
         for idx, rom in enumerate(sorted(gb_dir.glob("*.gb"))[:16]):

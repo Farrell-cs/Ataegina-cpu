@@ -96,6 +96,48 @@ static int ends_with_gb(const char *name) {
     return (c1 == '.') && (c2 == 'g' || c2 == 'G') && (c3 == 'b' || c3 == 'B');
 }
 
+static int ends_with_gbc_or_gb(const char *name) {
+    size_t n = strlen(name);
+    if (n >= 4 && name[n - 4] == '.' &&
+        (name[n - 3] == 'g' || name[n - 3] == 'G') &&
+        (name[n - 2] == 'b' || name[n - 2] == 'B') &&
+        (name[n - 1] == 'c' || name[n - 1] == 'C')) {
+        return 1;
+    }
+    return ends_with_gb(name);
+}
+
+static int load_first_gbc_rom(const char *dir_path, uint32_t dst_addr) {
+    DIR dir;
+    FILINFO fno;
+    if (f_opendir(&dir, dir_path) != FR_OK) {
+        return -1;
+    }
+    int ok = -1;
+    while (1) {
+        if (f_readdir(&dir, &fno) != FR_OK || fno.fname[0] == 0) {
+            break;
+        }
+        if (fno.fattrib & AM_DIR) continue;
+        if (!ends_with_gbc_or_gb(fno.fname)) continue;
+
+        char full[256];
+        size_t dl = strlen(dir_path);
+        size_t fl = strlen(fno.fname);
+        if (dl + 1 + fl + 1 >= sizeof(full)) continue;
+        memcpy(full, dir_path, dl);
+        full[dl] = '/';
+        memcpy(full + dl + 1, fno.fname, fl + 1);
+
+        if (load_file_to_ddr(full, dst_addr, 0x00800000U, NULL) == 0) {
+            ok = 0;
+            break;
+        }
+    }
+    f_closedir(&dir);
+    return ok;
+}
+
 static void load_gb_roms_from_dir(const char *dir_path) {
     DIR dir;
     FILINFO fno;
@@ -251,7 +293,8 @@ int main(void) {
         load_file_to_ddr("0:/raycast.bin",    0x10400000U, 0x00200000U, NULL);
         load_file_to_ddr("0:/mandelbrot.bin", 0x10600000U, 0x00200000U, NULL);
         load_file_to_ddr("0:/bad_apple.bin",  0x10800000U, 0x00200000U, NULL);
-        load_file_to_ddr("0:/gameboy.bin",    0x10A00000U, 0x00200000U, NULL);
+        load_file_to_ddr("0:/gbc.bin",        0x10A00000U, 0x00200000U, NULL);
+        load_file_to_ddr("0:/gameboy.bin",    0x10C00000U, 0x00200000U, NULL);
         load_file_to_ddr("0:/doom.bin",       0x12000000U, 0x01000000U, NULL);
 
         load_file_to_ddr("0:/doom1.wad",      0x11000000U, 0x01000000U, NULL);
@@ -259,7 +302,12 @@ int main(void) {
             load_file_to_ddr("0:/bad_apple_video.bin", 0x13000000U, 0x01000000U, NULL);
         }
 
-        /* Load up to 16 Game Boy ROMs from 0:/gb (or root 0:/) */
+        /* Load GBC ROM from 0:/gbc/ (or fallback to first ROM in 0:/gb/) at 0x13800000 */
+        if (load_first_gbc_rom("0:/gbc", 0x13800000U) != 0) {
+            load_first_gbc_rom("0:/gb", 0x13800000U);
+        }
+
+        /* Load up to 16 Game Boy ROMs from 0:/gb at 0x14000000+ */
         load_gb_roms_from_dir("0:/gb");
 
         /* Restore persisted saves if present */
