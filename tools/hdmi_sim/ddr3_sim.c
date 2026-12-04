@@ -3,9 +3,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Simulated 64 MB DDR3 backing store mapped at 0x10000000 - 0x13FFFFFF */
+/* Simulated 128 MB DDR3 backing store mapped at 0x10000000 - 0x17FFFFFF */
 #define DDR3_BASE 0x10000000U
-#define DDR3_SIZE (64U * 1024U * 1024U)
+#define DDR3_SIZE (128U * 1024U * 1024U)
 
 static uint8_t *g_ddr = NULL;
 static int g_initialized = 0;

@@ -1,20 +1,20 @@
 v 4
-file / "C:/Users/Lenovo/AllPurposeCode/UICode/VHDLCode/Ataegina-cpu/tools/hdmi_sim/unisim/unisim_primitives.vhd" "e7356ac1b4a7a5c52c84c27bb62c859ad3b23740" "20261130145844.210":
-  entity bufg at 1( 0) + 0 on 318;
-  architecture sim of bufg at 11( 160) + 0 on 319;
-  entity bufio at 16( 234) + 0 on 320;
-  architecture sim of bufio at 26( 396) + 0 on 321;
-  entity bufr at 31( 471) + 0 on 322;
-  architecture sim of bufr at 47( 820) + 0 on 323;
-  entity obufds at 52( 894) + 0 on 324;
-  architecture sim of obufds at 68( 1243) + 0 on 325;
-  entity plle2_base at 74( 1354) + 0 on 326;
-  architecture sim of plle2_base at 121( 3154) + 0 on 327;
-  entity plle2_adv at 253( 7860) + 0 on 328;
-  architecture sim of plle2_adv at 312( 10297) + 0 on 329;
-  entity mmcme2_adv at 317( 10387) + 0 on 330;
-  architecture sim of mmcme2_adv at 403( 14292) + 0 on 331;
-  entity oserdese2 at 408( 14383) + 0 on 332;
-  architecture sim of oserdese2 at 470( 16728) + 0 on 333;
-file / "C:/Users/Lenovo/AllPurposeCode/UICode/VHDLCode/Ataegina-cpu/tools/hdmi_sim/unisim/unisim_vcomponents.vhd" "8c7109673c8cf95a6628ed700d37b7f7a8b5face" "20261130145844.132":
-  package vcomponents at 1( 0) + 0 on 317;
+file / "C:\Users\kentu\Documents\PSD stuff i guess\my bs\Ataegina-cpu\tools\hdmi_sim\unisim\unisim_primitives.vhd" "e7356ac1b4a7a5c52c84c27bb62c859ad3b23740" "20261204013831.377":
+  entity bufg at 1( 0) + 0 on 369;
+  architecture sim of bufg at 11( 160) + 0 on 370;
+  entity bufio at 16( 234) + 0 on 371;
+  architecture sim of bufio at 26( 396) + 0 on 372;
+  entity bufr at 31( 471) + 0 on 373;
+  architecture sim of bufr at 47( 820) + 0 on 374;
+  entity obufds at 52( 894) + 0 on 375;
+  architecture sim of obufds at 68( 1243) + 0 on 376;
+  entity plle2_base at 74( 1354) + 0 on 377;
+  architecture sim of plle2_base at 121( 3154) + 0 on 378;
+  entity plle2_adv at 253( 7860) + 0 on 379;
+  architecture sim of plle2_adv at 312( 10297) + 0 on 380;
+  entity mmcme2_adv at 317( 10387) + 0 on 381;
+  architecture sim of mmcme2_adv at 403( 14292) + 0 on 382;
+  entity oserdese2 at 408( 14383) + 0 on 383;
+  architecture sim of oserdese2 at 470( 16728) + 0 on 384;
+file / "C:\Users\kentu\Documents\PSD stuff i guess\my bs\Ataegina-cpu\tools\hdmi_sim\unisim\unisim_vcomponents.vhd" "8c7109673c8cf95a6628ed700d37b7f7a8b5face" "20261204013831.277":
+  package vcomponents at 1( 0) + 0 on 368;

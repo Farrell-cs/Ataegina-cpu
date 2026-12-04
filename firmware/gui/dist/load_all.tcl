@@ -11,7 +11,7 @@ dow -data firmware/gui/dist/gameboy.bin    0x10A00000
 dow -data firmware/gui/dist/doom.bin       0x12000000
 
 # Game Assets
-# dow -data firmware/doom/doom1.wad 0x11000000   ;# Place doom1.wad here to enable DOOM
+dow -data firmware/doom/doom1.wad 0x11000000
 dow -data firmware/bad_apple/bad_apple.bapp 0x13000000
 dow -data firmware/gameboy/Kirby's Dream Land 2 (USA, Europe) (SGB Enhanced).gb 0x14000000
 dow -data firmware/gameboy/Legend of Zelda, The - Link's Awakening (USA, Europe) (Rev 2).gb 0x14200000

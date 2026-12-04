@@ -9,6 +9,7 @@
 #define GB_LOGO_MAGIC  0x6666EDCEU /* Nintendo logo first 4 bytes @ +0x104 */
 
 /* Minimal freestanding libc stubs required by peanut_gb.h */
+__attribute__((used))
 void *memset(void *dst, int c, size_t n) {
     uint8_t *p = (uint8_t *)dst;
     uint8_t v = (uint8_t)c;
@@ -18,6 +19,7 @@ void *memset(void *dst, int c, size_t n) {
     return dst;
 }
 
+__attribute__((used))
 void *memcpy(void *dst, const void *src, size_t n) {
     uint8_t *d = (uint8_t *)dst;
     const uint8_t *s = (const uint8_t *)src;
@@ -42,6 +44,10 @@ void abort(void) {
 #define PEANUT_GB_HIGH_LCD_ACCURACY 0
 #define PEANUT_GB_USE_INTRINSICS    1
 #define PEANUT_GB_IS_LITTLE_ENDIAN  1
+#define PEANUT_GB_EXT_RAM           1
+#define PEANUT_GB_DIRECT_ROM_READ(a) (active_rom[(a)])
+
+static const uint8_t *active_rom = (const uint8_t *)GB_ROM_BASE;
 
 #include "peanut_gb.h"
 
@@ -58,8 +64,13 @@ typedef struct {
 static RomSlot roms[GB_MAX_SLOTS];
 static int num_roms = 0;
 
-static struct gb_s gb;
-static const uint8_t *active_rom = (const uint8_t *)GB_ROM_BASE;
+/* Place hot struct gb_s (~650 bytes: cpu_reg, counter, hram_io, oam) in 1-cycle on-chip BRAM!
+ * Use 0x00000040 (non-NULL so GCC -O3 doesn't treat &gb as NULL UB).
+ * Leaves ~3 KB (0x00000400..0x00000FF0) for the 1-cycle BRAM stack. */
+_Static_assert(sizeof(struct gb_s) <= 960, "struct gb_s must fit in BRAM 0x40..0x400");
+#define gb (*(struct gb_s *)0x00000040U)
+static uint8_t gb_wram_buf[WRAM_SIZE];
+static uint8_t gb_vram_buf[VRAM_SIZE];
 static int active_slot = 0;
 
 /* Per-slot 32 KB cartridge SRAM in fixed DDR3 (0x16000000..0x1607FFFF, 512 KB total)
@@ -259,6 +270,12 @@ static void run_emulator(int rom_idx) {
 
     draw_bezel();
 
+    memset(&gb, 0, sizeof(gb));
+    memset(gb_wram_buf, 0, sizeof(gb_wram_buf));
+    memset(gb_vram_buf, 0, sizeof(gb_vram_buf));
+    gb.wram = gb_wram_buf;
+    gb.vram = gb_vram_buf;
+
     enum gb_init_error_e ret = gb_init(&gb, gb_rom_read, gb_cart_ram_read, gb_cart_ram_write, gb_error, NULL);
     if (ret != GB_INIT_NO_ERROR) {
         gfx_fill_rect(GB_OFF_X, GB_OFF_Y, LCD_WIDTH, LCD_HEIGHT, RGB332(3, 0, 0));
@@ -271,6 +288,7 @@ static void run_emulator(int rom_idx) {
     }
 
     gb_init_lcd(&gb, lcd_draw_line);
+    gb.direct.frame_skip = 1; /* 2x faster rendering (30 FPS LCD, 100% CPU speed); toggle with Y */
 
     uint32_t prev_k = kbd_read();
     uint32_t last_frame_ms = TIMER_MS;
@@ -287,6 +305,9 @@ static void run_emulator(int rom_idx) {
         }
         if ((k & KBD_TAB) && !(prev_k & KBD_TAB)) {
             cur_palette ^= 1;
+        }
+        if ((k & KBD_YES) && !(prev_k & KBD_YES)) {
+            gb.direct.frame_skip ^= 1;
         }
         if ((k & KBD_RESET) && !(prev_k & KBD_RESET)) {
             gb_reset(&gb);
@@ -313,7 +334,7 @@ static void run_emulator(int rom_idx) {
     }
 }
 
-int main(void) {
+static void __attribute__((noinline, noreturn, used)) gb_main(void) {
     scan_roms();
 
     if (num_roms == 0) {
@@ -335,6 +356,13 @@ int main(void) {
         }
         run_emulator(sel);
     }
+}
 
-    return 0;
+int main(void) {
+    /* Pivot stack into 4 KB 1-cycle on-chip BRAM (0x00000FF0) to eliminate DDR3 stack stalls */
+    __asm__ volatile (
+        "li sp, 0x00000FF0\n"
+        "j gb_main\n"
+    );
+    __builtin_unreachable();
 }

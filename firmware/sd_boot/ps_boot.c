@@ -136,12 +136,11 @@ static int program_pl_bitstream(const char *bit_path) {
     uint8_t *buf = (uint8_t *)(UINTPTR)BIT_LOAD_ADDR;
 
     /* Find Xilinx 7-series sync word (0xAA 0x99 0x55 0x66) to strip .bit header */
-    uint32_t start_off = 0;
+    uint32_t sync_off = 0;
     int found = 0;
     for (uint32_t i = 0; i + 4U <= fsize && i < 1024U; i++) {
         if (buf[i] == 0xAAU && buf[i + 1] == 0x99U && buf[i + 2] == 0x55U && buf[i + 3] == 0x66U) {
-            /* Back up to include 0xFF dummy words if present, aligned to 4 bytes */
-            start_off = (i >= 32U) ? ((i - 32U) & ~3U) : (i & ~3U);
+            sync_off = i;
             found = 1;
             break;
         }
@@ -151,16 +150,21 @@ static int program_pl_bitstream(const char *bit_path) {
         return -1;
     }
 
-    uint32_t words = (fsize - start_off + 3U) / 4U;
-    uint32_t *wptr = (uint32_t *)(UINTPTR)(BIT_LOAD_ADDR + start_off);
+    /* Include 48 bytes before sync word (32B 0xFF dummy + bus-width detect + 8B 0xFF).
+     * Note: sync_off in .bit files is often NOT 4-byte aligned, so read byte-by-byte
+     * and pack big-endian .bit words into 4-byte aligned little-endian PCAP words! */
+    uint32_t start_off = (sync_off >= 48U) ? (sync_off - 48U) : sync_off;
+    uint32_t raw_bytes = fsize - start_off;
+    uint32_t words     = raw_bytes / 4U;
+    uint32_t *wptr     = (uint32_t *)(UINTPTR)(BIT_LOAD_ADDR + 0x00800000U); /* 0x18800000, 64B aligned */
+    const uint8_t *src = buf + start_off;
 
-    /* Byte-swap each 32-bit word for Zynq PCAP DMA */
     for (uint32_t w = 0; w < words; w++) {
-        uint32_t v = wptr[w];
-        wptr[w] = ((v & 0x000000FFU) << 24) |
-                  ((v & 0x0000FF00U) << 8)  |
-                  ((v & 0x00FF0000U) >> 8)  |
-                  ((v & 0xFF000000U) >> 24);
+        uint32_t o = w * 4U;
+        wptr[w] = ((uint32_t)src[o]     << 24) |
+                  ((uint32_t)src[o + 1] << 16) |
+                  ((uint32_t)src[o + 2] << 8)  |
+                  ((uint32_t)src[o + 3]);
     }
     Xil_DCacheFlushRange((UINTPTR)wptr, words * 4U);
 
@@ -175,7 +179,33 @@ static int program_pl_bitstream(const char *bit_path) {
         return -1;
     }
 
-    XDcfg_IntrClear(&dcfg, XDCFG_IXR_PCFG_DONE_MASK | XDCFG_IXR_D_P_DONE_MASK);
+    /* Enable PCAP and select non-partial (full) configuration */
+    XDcfg_EnablePCAP(&dcfg);
+    XDcfg_SetControlRegister(&dcfg, XDCFG_CTRL_PCAP_PR_MASK);
+    XDcfg_ClearControlRegister(&dcfg, XDCFG_CTRL_PCAP_RATE_EN_MASK);
+
+    /* Assert FPGA resets & isolate PS-PL level shifters before clearing PL */
+    *(volatile uint32_t *)0xF8000008U = 0xDF0DU; /* SLCR unlock */
+    *(volatile uint32_t *)0xF8000240U = 0x000FU; /* FPGA_RST_CTRL assert */
+    *(volatile uint32_t *)0xF8000900U = 0x000AU; /* LVL_SHFTR_EN PS->PL only */
+
+    /* Pulse PCFG_PROG_B low (clear PL) then high and wait for PCFG_INIT */
+    XDcfg_IntrClear(&dcfg, 0xFFFFFFFFU);
+    XDcfg_SetControlRegister(&dcfg, XDCFG_CTRL_PCFG_PROG_B_MASK);
+    XDcfg_ClearControlRegister(&dcfg, XDCFG_CTRL_PCFG_PROG_B_MASK);
+    while ((XDcfg_GetStatusRegister(&dcfg) & XDCFG_STATUS_PCFG_INIT_MASK) != 0U) {}
+    XDcfg_SetControlRegister(&dcfg, XDCFG_CTRL_PCFG_PROG_B_MASK);
+    while ((XDcfg_GetStatusRegister(&dcfg) & XDCFG_STATUS_PCFG_INIT_MASK) == 0U) {}
+
+    /* Configure S_AXI_HP0 for 32-bit mode (exact ps7_post_config writes) BEFORE PL wakes up */
+    *(volatile uint32_t *)0xF8008000U |= 0x00000001U; /* AFI0_RDCHAN_CTRL: 32-bit */
+    *(volatile uint32_t *)0xF8008014U |= 0x00000001U; /* AFI0_WRCHAN_CTRL: 32-bit */
+
+    /* Enable PS-PL level shifters BEFORE PL starts so first AXI fetch never hangs */
+    *(volatile uint32_t *)0xF8000008U = 0xDF0DU; /* SLCR unlock */
+    *(volatile uint32_t *)0xF8000900U = 0x000FU; /* LVL_SHFTR_EN */
+    *(volatile uint32_t *)0xF8000240U = 0x0000U; /* FPGA_RST_CTRL deassert */
+
     int st = XDcfg_Transfer(&dcfg, (void *)wptr, words, (void *)XDCFG_DMA_INVALID_ADDRESS, 0, XDCFG_NON_SECURE_PCAP_WRITE);
     if (st != XST_SUCCESS) {
         xil_printf("  [PL] XDcfg_Transfer failed (%d)!\r\n", st);
@@ -185,10 +215,13 @@ static int program_pl_bitstream(const char *bit_path) {
     while ((XDcfg_IntrGetStatus(&dcfg) & XDCFG_IXR_D_P_DONE_MASK) == 0U) {}
     while ((XDcfg_IntrGetStatus(&dcfg) & XDCFG_IXR_PCFG_DONE_MASK) == 0U) {}
 
-    /* Enable PS-PL level shifters (LVL_SHFTR_EN = 0xF) */
-    *(volatile uint32_t *)0xF8000008U = 0xDF0DU; /* SLCR unlock */
-    *(volatile uint32_t *)0xF8000900U = 0x000FU; /* LVL_SHFTR_EN */
-    *(volatile uint32_t *)0xF8000240U = 0x0000U; /* FPGA_RST_CTRL deassert */
+    /* Re-apply ps7_post_config after PL DONE */
+    *(volatile uint32_t *)0xF8000008U = 0xDF0DU;
+    *(volatile uint32_t *)0xF8000900U = 0x000FU;
+    *(volatile uint32_t *)0xF8000240U = 0x0000U;
+    *(volatile uint32_t *)0xF8008000U |= 0x00000001U;
+    *(volatile uint32_t *)0xF8008014U |= 0x00000001U;
+    *(volatile uint32_t *)0xF8000004U = 0x767BU; /* SLCR lock */
 
     xil_printf("  [PL] Bitstream programmed cleanly (%u words)!\r\n", (unsigned)words);
     return 0;

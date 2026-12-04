@@ -207,7 +207,7 @@ def main():
     build_binary(
         gcc, objcopy, "gameboy", 0x10A00000, "2M",
         [crt0, str(GUI_DIR / "gfx.c"), str(GB_DIR / "gb_riscv.c")],
-        ["-O3", *bare_cflags, "-I../common", "-I../gui"],
+        ["-O3", "-flto", *bare_cflags, "-I../common", "-I../gui"],
         ["-lgcc"],
         GB_DIR,
     )

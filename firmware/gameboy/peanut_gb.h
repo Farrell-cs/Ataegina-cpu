@@ -659,8 +659,13 @@ struct gb_s
 	struct count_s counter;
 
 	/* TODO: Allow implementation to allocate WRAM, VRAM and Frame Buffer. */
+#ifdef PEANUT_GB_EXT_RAM
+	uint8_t *wram;
+	uint8_t *vram;
+#else
 	uint8_t wram[WRAM_SIZE];
 	uint8_t vram[VRAM_SIZE];
+#endif
 	uint8_t oam[OAM_SIZE];
 	uint8_t hram_io[HRAM_IO_SIZE];
 
@@ -796,17 +801,29 @@ uint8_t __gb_read(struct gb_s *gb, uint16_t addr)
 	case 0x1:
 	case 0x2:
 	case 0x3:
+#ifdef PEANUT_GB_DIRECT_ROM_READ
+		return PEANUT_GB_DIRECT_ROM_READ(addr);
+#else
 		return gb->gb_rom_read(gb, addr);
+#endif
 
 	case 0x4:
 	case 0x5:
 	case 0x6:
 	case 0x7:
 		if(gb->mbc == 1 && gb->cart_mode_select)
+#ifdef PEANUT_GB_DIRECT_ROM_READ
+			return PEANUT_GB_DIRECT_ROM_READ(addr + ((gb->selected_rom_bank & 0x1F) - 1) * ROM_BANK_SIZE);
+#else
 			return gb->gb_rom_read(gb,
 					       addr + ((gb->selected_rom_bank & 0x1F) - 1) * ROM_BANK_SIZE);
+#endif
 		else
+#ifdef PEANUT_GB_DIRECT_ROM_READ
+			return PEANUT_GB_DIRECT_ROM_READ(addr + (gb->selected_rom_bank - 1) * ROM_BANK_SIZE);
+#else
 			return gb->gb_rom_read(gb, addr + (gb->selected_rom_bank - 1) * ROM_BANK_SIZE);
+#endif
 
 	case 0x8:
 	case 0x9:

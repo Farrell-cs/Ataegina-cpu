@@ -11,8 +11,14 @@
 #define USB_USBSTS       USB_REG(0x144U)
 #define USB_USBINTR      USB_REG(0x148U)
 #define USB_ASYNCLIST    USB_REG(0x158U)
+#define USB_ULPIVIEW     USB_REG(0x170U)
 #define USB_PORTSC1      USB_REG(0x184U)
 #define USB_USBMODE      USB_REG(0x1A8U)
+
+/* Zynq GPIO Bank 1 (MIO 32..53) for Zybo Z7-10 USB3320 PHY Reset on MIO 46 (bit 14) */
+#define GPIO_MASK_DATA_1_LSW (*(volatile uint32_t *)0xE000A008U)
+#define GPIO_DIRM_1          (*(volatile uint32_t *)0xE000A244U)
+#define GPIO_OEN_1           (*(volatile uint32_t *)0xE000A248U)
 
 /* USBCMD bits */
 #define USBCMD_RS        (1U << 0)
@@ -337,7 +343,22 @@ static void decode_hid_report(const uint8_t rep[8], uint16_t *base, uint8_t *ext
     *f12  = f12_now;
 }
 
+static void ulpi_write(uint8_t reg, uint8_t val) {
+    USB_ULPIVIEW = (1U << 30) | (1U << 29) | ((uint32_t)reg << 16) | (uint32_t)val;
+    for (int i = 0; i < 1000 && (USB_ULPIVIEW & (1U << 30)); i++) {
+        usleep(10);
+    }
+}
+
 void usb_kbd_init(void) {
+    /* Pulse Zybo Z7-10 USB3320 PHY reset (MIO 46 = GPIO Bank 1 bit 14, active-low) */
+    GPIO_DIRM_1 |= (1U << 14);
+    GPIO_OEN_1  |= (1U << 14);
+    GPIO_MASK_DATA_1_LSW = ((~(1U << 14)) << 16) | 0U;          /* MIO 46 = 0 (reset) */
+    usleep(10000);
+    GPIO_MASK_DATA_1_LSW = ((~(1U << 14)) << 16) | (1U << 14);  /* MIO 46 = 1 (release) */
+    usleep(10000);
+
     /* Stop and reset EHCI controller */
     USB_USBCMD &= ~USBCMD_RS;
     usleep(2000);
@@ -349,6 +370,9 @@ void usb_kbd_init(void) {
     /* Switch ChipIdea OTG controller to Host mode */
     USB_USBMODE = 0x00000003U;
     USB_USBINTR = 0U;
+
+    /* Enable external 5V VBUS on USB3320 ULPI PHY (OTG_CTRL reg 0x0A: DRVVBUS | DRVVBUSEXT = 0x60) */
+    ulpi_write(0x0AU, 0x60U);
 
     /* Set up permanent reclamation head QH */
     memset(&g_qh_head, 0, sizeof(g_qh_head));
