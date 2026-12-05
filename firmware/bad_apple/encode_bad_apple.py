@@ -114,7 +114,7 @@ def extract_audio_s16_stereo(input_mp4: Path) -> tuple[bytes, int]:
     return res.stdout[: num_frames * 4], num_frames
 
 
-def encode_video(input_mp4: Path, output_bin: Path):
+def encode_video(input_mp4: Path, output_bin: Path, audio_src: Path | None = None):
     cmd = [
         FFMPEG,
         "-v", "error",
@@ -166,7 +166,7 @@ def encode_video(input_mp4: Path, output_bin: Path):
     if proc.returncode != 0 or num_frames == 0:
         sys.exit(f"ffmpeg failed with code {proc.returncode}, frames={num_frames}")
 
-    pcm_bytes, num_audio_samples = extract_audio_s16_stereo(input_mp4)
+    pcm_bytes, num_audio_samples = extract_audio_s16_stereo(audio_src or input_mp4)
     audio_offset = 0
     payload = bytearray(out)
 
@@ -206,5 +206,6 @@ def encode_video(input_mp4: Path, output_bin: Path):
 
 if __name__ == "__main__":
     if len(sys.argv) < 3:
-        sys.exit("Usage: python encode_bad_apple.py <input.mp4> <output.bin>")
-    encode_video(Path(sys.argv[1]), Path(sys.argv[2]))
+        sys.exit("Usage: python encode_bad_apple.py <input.mp4> <output.bin> [audio.mp3]")
+    audio_arg = Path(sys.argv[3]) if len(sys.argv) >= 4 else None
+    encode_video(Path(sys.argv[1]), Path(sys.argv[2]), audio_arg)

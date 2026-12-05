@@ -49,6 +49,11 @@ RTL_FILES = [
     SRC_DIR / "tmds_encoder.vhd",
     SRC_DIR / "rgb2dvi.vhd",
     SRC_DIR / "HDMI_Controller.vhd",
+    SRC_DIR / "SSM2603_I2C_Init.vhd",
+    SRC_DIR / "Chiptune_Synth.vhd",
+    SRC_DIR / "PCM_FIFO.vhd",
+    SRC_DIR / "I2S_Transmitter.vhd",
+    SRC_DIR / "Audio_Top.vhd",
     SRC_DIR / "CPU_Top.vhd",
 ]
 
@@ -217,7 +222,7 @@ def default_ddr_load_spec():
         (dist_dir / "gameboy.bin",    0x10C00000),
         (dist_dir / "doom.bin",       0x12000000),
         (FW_DIR / "doom" / "doom1.wad", 0x11000000),
-        (FW_DIR / "bad_apple" / "bad_apple.bapp", 0x13000000),
+        (FW_DIR / "bad_apple" / "bad_apple.bapp", 0x19000000),
     ]
     gbc_rom = next(
         (p for p in (sorted((FW_DIR / "gbc").glob("*.gbc")) + sorted((FW_DIR / "gbc").glob("*.gb"))) if p.exists()),
