@@ -4,15 +4,25 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <time.h>
+#endif
+
+extern void ddr3_sim_set_keyboard(uint16_t mask, uint8_t ext);
 
 typedef struct {
     int width;
     int height;
     int live_mode;
+    int ddr_active;
     int max_frames;
     const char *out_bmp;
 
     uint32_t *fb;
+    uint32_t *cur_row;
     SDL_Window *window;
     SDL_Renderer *renderer;
     SDL_Texture *texture;
@@ -55,9 +65,36 @@ typedef struct {
     int latch_frames_left[3];
     int quit_requested;
     int initialized;
+
+    uint32_t last_present_ms;
+    uint32_t last_poll_ms;
+    uint32_t last_title_ms;
+    uint32_t fps_window_ms;
+    int fps_window_frames;
+    double measured_fps;
+    uint64_t start_wall_ms;
 } MonitorState;
 
 static MonitorState g_mon;
+
+static uint64_t wall_clock_ms(void) {
+#ifdef _WIN32
+    LARGE_INTEGER freq, cnt;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&cnt);
+    return (freq.QuadPart > 0) ? (uint64_t)((cnt.QuadPart * 1000LL) / freq.QuadPart) : 0ULL;
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000L);
+#endif
+}
+
+static inline void update_row_ptr(void) {
+    g_mon.cur_row = ((unsigned)g_mon.y < (unsigned)g_mon.height)
+                        ? (g_mon.fb + (size_t)g_mon.y * (size_t)g_mon.width)
+                        : NULL;
+}
 
 static int write_bmp_24(const char *path, const uint32_t *fb, int w, int h) {
     FILE *f = fopen(path, "wb");
@@ -123,13 +160,38 @@ static void update_btn_mask(void) {
     int mask = 0;
     if (keys[SDL_SCANCODE_UP] || keys[SDL_SCANCODE_W] || keys[SDL_SCANCODE_LEFT] || keys[SDL_SCANCODE_A]) mask |= 0x1;
     if (keys[SDL_SCANCODE_DOWN] || keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_RIGHT] || keys[SDL_SCANCODE_D]) mask |= 0x2;
-    if (keys[SDL_SCANCODE_R] || keys[SDL_SCANCODE_SPACE] || keys[SDL_SCANCODE_RETURN]) mask |= 0x4;
+    if (keys[SDL_SCANCODE_R] || keys[SDL_SCANCODE_SPACE] || keys[SDL_SCANCODE_RETURN] || keys[SDL_SCANCODE_KP_ENTER]) mask |= 0x4;
     for (int i = 0; i < 3; i++) {
         if (g_mon.latch_frames_left[i] > 0) {
             mask |= (1 << i);
         }
     }
     g_mon.btn_mask = mask;
+
+    /* Full 16-bit + ext DDR3 keyboard mailbox (matches firmware/common/keyboard.h) */
+    uint16_t kbd = 0U;
+    uint8_t ext = 0U;
+    if (keys[SDL_SCANCODE_W] || keys[SDL_SCANCODE_UP])                               kbd |= (1U << 0);
+    if (keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_DOWN])                             kbd |= (1U << 1);
+    if (keys[SDL_SCANCODE_A] || keys[SDL_SCANCODE_LEFT])                             kbd |= (1U << 2);
+    if (keys[SDL_SCANCODE_D] || keys[SDL_SCANCODE_RIGHT])                            kbd |= (1U << 3);
+    if (keys[SDL_SCANCODE_Q])                                                        kbd |= (1U << 4);
+    if (keys[SDL_SCANCODE_E])                                                        kbd |= (1U << 5);
+    if (keys[SDL_SCANCODE_F] || keys[SDL_SCANCODE_J] ||
+        keys[SDL_SCANCODE_LCTRL] || keys[SDL_SCANCODE_RCTRL])                        kbd |= (1U << 6);
+    if (keys[SDL_SCANCODE_SPACE])                                                    kbd |= (1U << 7);
+    if (keys[SDL_SCANCODE_RETURN] || keys[SDL_SCANCODE_KP_ENTER])                    kbd |= (1U << 8);
+    if (keys[SDL_SCANCODE_ESCAPE])                                                   kbd |= (1U << 9);
+    if (keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT])                      kbd |= (1U << 10);
+    if (keys[SDL_SCANCODE_R])                                                        kbd |= (1U << 11);
+    if (keys[SDL_SCANCODE_BACKSPACE])                                                kbd |= (1U << 12);
+    if (keys[SDL_SCANCODE_TAB])                                                      kbd |= (1U << 13);
+    if (keys[SDL_SCANCODE_Y])                                                        kbd |= (1U << 14);
+    if (keys[SDL_SCANCODE_N])                                                        kbd |= (1U << 15);
+    for (int i = 0; i < 7; i++) {
+        if (keys[SDL_SCANCODE_1 + i]) ext |= (uint8_t)(1U << i);
+    }
+    ddr3_sim_set_keyboard(kbd, ext);
 }
 
 static void poll_sdl_events(void) {
@@ -140,19 +202,19 @@ static void poll_sdl_events(void) {
             g_mon.quit_requested = 1;
         } else if (ev.type == SDL_KEYDOWN) {
             SDL_Keycode sym = ev.key.keysym.sym;
-            if (sym == SDLK_ESCAPE) {
+            if (sym == SDLK_ESCAPE && (!g_mon.ddr_active || (ev.key.keysym.mod & KMOD_SHIFT))) {
                 g_mon.quit_requested = 1;
             } else if (!ev.key.repeat) {
                 if (sym == SDLK_UP || sym == SDLK_w || sym == SDLK_LEFT || sym == SDLK_a) g_mon.latch_frames_left[0] = 2;
                 else if (sym == SDLK_DOWN || sym == SDLK_s || sym == SDLK_RIGHT || sym == SDLK_d) g_mon.latch_frames_left[1] = 2;
-                else if (sym == SDLK_r || sym == SDLK_SPACE || sym == SDLK_RETURN) g_mon.latch_frames_left[2] = 2;
+                else if (sym == SDLK_r || sym == SDLK_SPACE || sym == SDLK_RETURN || sym == SDLK_KP_ENTER) g_mon.latch_frames_left[2] = 2;
             }
         }
     }
     update_btn_mask();
 }
 
-static void present_live_texture(int in_progress) {
+static void present_live_texture(int in_progress, uint32_t now_ms) {
     if (!g_mon.live_mode || !g_mon.texture || !g_mon.renderer) return;
 
     SDL_UpdateTexture(g_mon.texture, NULL, g_mon.fb, g_mon.width * (int)sizeof(uint32_t));
@@ -160,23 +222,38 @@ static void present_live_texture(int in_progress) {
     SDL_RenderCopy(g_mon.renderer, g_mon.texture, NULL, NULL);
     SDL_RenderPresent(g_mon.renderer);
 
-    char title[160];
-    if (in_progress) {
-        snprintf(title, sizeof(title),
-                 "RISC-V HDMI Monitor | Scanning frame %d (line %d/%d) | Non-black px: %d | Keys: W/Up, S/Down, R/Space",
-                 g_mon.frame_count + 1, g_mon.y, g_mon.height, g_mon.non_black_pixels);
-    } else {
-        snprintf(title, sizeof(title),
-                 "RISC-V HDMI Monitor | Frame %d | %dx%d | Non-black px: %d | Keys: W/Up, S/Down, R/Space",
-                 g_mon.frame_count, g_mon.last_h_active, g_mon.last_v_active, g_mon.non_black_pixels);
+    uint32_t fps_elapsed = now_ms - g_mon.fps_window_ms;
+    if (fps_elapsed >= 500U && g_mon.fps_window_frames > 0) {
+        g_mon.measured_fps = ((double)g_mon.fps_window_frames * 1000.0) / (double)fps_elapsed;
+        g_mon.fps_window_frames = 0;
+        g_mon.fps_window_ms = now_ms;
     }
-    SDL_SetWindowTitle(g_mon.window, title);
+
+    if (g_mon.last_title_ms == 0U || (uint32_t)(now_ms - g_mon.last_title_ms) >= 500U) {
+        g_mon.last_title_ms = now_ms;
+        char title[192];
+        if (in_progress) {
+            snprintf(title, sizeof(title),
+                     "RISC-V HDMI Monitor | Scanning frame %d (%d/%d) | Non-black px: %d",
+                     g_mon.frame_count + 1, g_mon.y, g_mon.height, g_mon.non_black_pixels);
+        } else {
+            snprintf(title, sizeof(title),
+                     "RISC-V HDMI Monitor | Frame %d | %.2f FPS | %dx%d | Non-black px: %d",
+                     g_mon.frame_count, g_mon.measured_fps,
+                     g_mon.last_h_active, g_mon.last_v_active, g_mon.non_black_pixels);
+        }
+        SDL_SetWindowTitle(g_mon.window, title);
+    }
 }
 
 static void present_frame(void) {
     if (g_mon.live_mode) {
-        present_live_texture(0);
+        uint32_t now_ms = SDL_GetTicks();
+        g_mon.fps_window_frames++;
+        present_live_texture(0, now_ms);
+        g_mon.last_present_ms = now_ms;
         poll_sdl_events();
+        g_mon.last_poll_ms = now_ms;
     }
 
     if (g_mon.out_bmp && g_mon.out_bmp[0] != '\0') {
@@ -190,9 +267,13 @@ int c_hdmi_init(int width, int height) {
     memset(&g_mon, 0, sizeof(g_mon));
     g_mon.width = width;
     g_mon.height = height;
+    g_mon.start_wall_ms = wall_clock_ms();
 
     const char *mode_env = getenv("HDMI_SIM_MODE");
     g_mon.live_mode = (mode_env && strcmp(mode_env, "live") == 0) ? 1 : 0;
+
+    const char *ddr_env = getenv("DDR3_SIM_LOAD");
+    g_mon.ddr_active = (ddr_env && ddr_env[0] != '\0') ? 1 : 0;
 
     const char *frames_env = getenv("HDMI_SIM_FRAMES");
     if (frames_env && frames_env[0] != '\0') {
@@ -208,6 +289,7 @@ int c_hdmi_init(int width, int height) {
         fprintf(stderr, "[hdmi_monitor] Out of memory allocating %dx%d framebuffer\n", width, height);
         return -1;
     }
+    update_row_ptr();
 
     if (g_mon.live_mode) {
         SDL_SetMainReady();
@@ -237,7 +319,11 @@ int c_hdmi_init(int width, int height) {
             fprintf(stderr, "[hdmi_monitor] SDL_CreateTexture failed: %s\n", SDL_GetError());
             return -1;
         }
-        present_live_texture(1);
+        uint32_t now_ms = SDL_GetTicks();
+        g_mon.fps_window_ms = now_ms;
+        g_mon.last_present_ms = now_ms;
+        g_mon.last_poll_ms = now_ms;
+        present_live_texture(1, now_ms);
         poll_sdl_events();
     }
 
@@ -248,18 +334,16 @@ int c_hdmi_init(int width, int height) {
     return 0;
 }
 
-int c_hdmi_tick(int vde, int hsync, int vsync, int r, int g, int b) {
+static inline int hdmi_step_one(int vde, int hsync, int vsync, int r, int g, int b) {
     if (!g_mon.initialized) return -1;
     if (g_mon.quit_requested) return -1;
 
     if (vde) {
-        if (g_mon.x >= 0 && g_mon.x < g_mon.width && g_mon.y >= 0 && g_mon.y < g_mon.height) {
+        if (g_mon.cur_row && (unsigned)g_mon.x < (unsigned)g_mon.width) {
             uint32_t px = 0xFF000000u | ((uint32_t)(r & 0xFF) << 16) |
                           ((uint32_t)(g & 0xFF) << 8) | (uint32_t)(b & 0xFF);
-            g_mon.fb[g_mon.y * g_mon.width + g_mon.x] = px;
-            if ((r | g | b) != 0) {
-                g_mon.non_black_pixels++;
-            }
+            g_mon.cur_row[g_mon.x] = px;
+            g_mon.non_black_pixels += ((r | g | b) != 0);
         }
         g_mon.x++;
         g_mon.line_active_cnt++;
@@ -299,6 +383,7 @@ int c_hdmi_tick(int vde, int hsync, int vsync, int r, int g, int b) {
             g_mon.last_h_active = g_mon.line_active_cnt;
             g_mon.frame_lines_active++;
             g_mon.y++;
+            update_row_ptr();
             g_mon.v_phase = 1;
             g_mon.v_fp_cnt = 0;
         } else {
@@ -329,13 +414,16 @@ int c_hdmi_tick(int vde, int hsync, int vsync, int r, int g, int b) {
         g_mon.x = 0;
         g_mon.frame_lines_total++;
 
-        if (g_mon.live_mode) {
-            if ((g_mon.frame_lines_total & 0x1F) == 0) {
-                present_live_texture(1);
-            }
-            if ((g_mon.frame_lines_total & 0x01) == 0) {
+        if (g_mon.live_mode && (g_mon.frame_lines_total & 0x3F) == 0) {
+            uint32_t now_ms = SDL_GetTicks();
+            if ((uint32_t)(now_ms - g_mon.last_poll_ms) >= 40U) {
                 poll_sdl_events();
+                g_mon.last_poll_ms = now_ms;
                 if (g_mon.quit_requested) return -1;
+            }
+            if ((uint32_t)(now_ms - g_mon.last_present_ms) >= 100U) {
+                present_live_texture(1, now_ms);
+                g_mon.last_present_ms = now_ms;
             }
         }
     }
@@ -359,7 +447,9 @@ int c_hdmi_tick(int vde, int hsync, int vsync, int r, int g, int b) {
         if (!g_mon.synced_to_vsync) {
             g_mon.synced_to_vsync = 1;
             if (g_mon.live_mode && g_mon.frame_lines_active > 0) {
-                present_live_texture(1);
+                uint32_t now_ms = SDL_GetTicks();
+                present_live_texture(1, now_ms);
+                g_mon.last_present_ms = now_ms;
             }
             g_mon.non_black_pixels = 0;
         } else if (g_mon.frame_lines_active > 0) {
@@ -379,6 +469,7 @@ int c_hdmi_tick(int vde, int hsync, int vsync, int r, int g, int b) {
         }
         g_mon.y = 0;
         g_mon.x = 0;
+        update_row_ptr();
         g_mon.frame_lines_active = 0;
         g_mon.frame_lines_total = 0;
         g_mon.v_phase = 2;
@@ -404,11 +495,57 @@ int c_hdmi_tick(int vde, int hsync, int vsync, int r, int g, int b) {
     return g_mon.btn_mask;
 }
 
+int c_hdmi_tick(int vde, int hsync, int vsync, int r, int g, int b) {
+    return hdmi_step_one(vde, hsync, vsync, r, g, b);
+}
+
+int c_hdmi_tick_run(int vde, int hsync, int vsync, int raw_rbg, int count) {
+    if (count <= 0) return g_mon.btn_mask;
+    int r = (raw_rbg >> 16) & 0xFF;
+    int g = raw_rbg & 0xFF;
+    int b = (raw_rbg >> 8) & 0xFF;
+    int rc = hdmi_step_one(vde, hsync, vsync, r, g, b);
+    if (rc < 0 || count == 1) return rc;
+
+    int rem = count - 1;
+    if (vde) {
+        if (g_mon.cur_row && (unsigned)g_mon.x < (unsigned)g_mon.width) {
+            uint32_t px = 0xFF000000u | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+            int avail = g_mon.width - g_mon.x;
+            if (avail > rem) avail = rem;
+            uint32_t *dst = g_mon.cur_row + g_mon.x;
+            for (int k = 0; k < avail; k++) {
+                dst[k] = px;
+            }
+            if ((r | g | b) != 0) {
+                g_mon.non_black_pixels += avail;
+            }
+        }
+        g_mon.x += rem;
+        g_mon.line_active_cnt += rem;
+    } else {
+        if (g_mon.h_phase == 1) {
+            g_mon.h_fp_cnt += rem;
+        } else if (g_mon.h_phase == 2) {
+            g_mon.h_sync_cnt += rem;
+        } else if (g_mon.h_phase == 3) {
+            g_mon.h_bp_cnt += rem;
+        }
+    }
+    g_mon.line_total_cnt += rem;
+    return rc;
+}
+
 int c_hdmi_finish(void) {
     if (!g_mon.initialized) return 1;
 
+    uint64_t elapsed_ms = wall_clock_ms() - g_mon.start_wall_ms;
+    double elapsed_s = (double)elapsed_ms / 1000.0;
+    double avg_fps = (elapsed_s > 0.0 && g_mon.frame_count > 0) ? ((double)g_mon.frame_count / elapsed_s) : 0.0;
+
     printf("\n=== DVI/HDMI TIMING REPORT ===\n");
     printf("Frames decoded : %d\n", g_mon.frame_count);
+    printf("Elapsed / FPS  : %.2f s (%.2f FPS)\n", elapsed_s, avg_fps);
     printf("Resolution     : %d x %d (expected %d x %d)\n",
            g_mon.last_h_active, g_mon.last_v_active, g_mon.width, g_mon.height);
     printf("Horizontal     : active=%d, fp=%d, sync=%d, bp=%d, total=%d\n",

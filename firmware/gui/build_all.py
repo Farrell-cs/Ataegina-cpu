@@ -16,6 +16,7 @@ DOOM_DIR = FW_DIR / "doom"
 BAPP_DIR = FW_DIR / "bad_apple"
 GBC_DIR = FW_DIR / "gbc"
 GB_DIR = FW_DIR / "gameboy"
+MUSIC_DIR = FW_DIR / "music"
 PS_KBD_DIR = FW_DIR / "ps_kbd"
 DIST_DIR = GUI_DIR / "dist"
 LD_DIR = DIST_DIR / "ld"
@@ -234,6 +235,20 @@ def main():
         GB_DIR,
     )
 
+    # 5d. Spotify-style Music Player (0x10E00000, music_pack.bin at 0x1D000000)
+    build_binary(
+        gcc, objcopy, "music", 0x10E00000, "1920K",
+        [
+            crt0,
+            str(GUI_DIR / "gfx.c"),
+            str(FW_DIR / "common" / "audio_pcm.c"),
+            str(MUSIC_DIR / "music.c"),
+        ],
+        ["-O2", *bare_cflags, "-I../common", "-I../gui", "-DMUSIC_PACK_ADDR=0x1D000000U"],
+        ["-lgcc"],
+        MUSIC_DIR,
+    )
+
     # 6. DOOM (0x12000000, WAD remains at 0x11000000)
     doom_c_files = sorted(
         f.name for f in DOOM_DIR.glob("*.c")
@@ -272,6 +287,10 @@ def main():
     gb_roms = sorted(GB_DIR.glob("*.gb"))[:16]
     gbc_rom_candidates = sorted(GBC_DIR.glob("*.gbc")) + sorted(GBC_DIR.glob("*.gb"))
     gbc_rom = next((p for p in gbc_rom_candidates if p.exists()), None)
+    music_pack = MUSIC_DIR / "music_pack.bin"
+    pack_exe = repo_root / "tools" / "pack_music.exe"
+    if pack_exe.exists() and list((MUSIC_DIR / "songs").glob("*.flac")):
+        subprocess.check_call([str(pack_exe), str(MUSIC_DIR / "songs"), str(music_pack)], cwd=str(repo_root))
 
     tcl_lines = [
         "# Ataegina Console - XSDB Multi-Game Loader",
@@ -285,6 +304,7 @@ def main():
         f"dow -data {rel(DIST_DIR / 'bad_apple.bin')}  0x10800000",
         f"dow -data {rel(DIST_DIR / 'gbc.bin')}        0x10A00000",
         f"dow -data {rel(DIST_DIR / 'gameboy.bin')}    0x10C00000",
+        f"dow -data {rel(DIST_DIR / 'music.bin')}      0x10E00000",
         f"dow -data {rel(DIST_DIR / 'doom.bin')}       0x12000000",
         "",
         "# Game Assets",
@@ -310,6 +330,11 @@ def main():
             tcl_lines.append(f'dow -data "{rel(rom_path)}" 0x{slot_addr:08X}')
     else:
         tcl_lines.append("# dow -data firmware/gameboy/game.gb 0x14000000  ;# Place up to 16 .gb ROMs in firmware/gameboy/")
+
+    if music_pack.exists():
+        tcl_lines.append(f'dow -data "{rel(music_pack)}" 0x1D000000')
+    else:
+        tcl_lines.append("# dow -data firmware/music/music_pack.bin 0x1D000000 ;# Place .flac files in firmware/music/songs/")
 
     tcl_lines.extend([
         "",

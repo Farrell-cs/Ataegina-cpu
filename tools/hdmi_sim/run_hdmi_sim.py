@@ -49,6 +49,11 @@ RTL_FILES = [
     SRC_DIR / "tmds_encoder.vhd",
     SRC_DIR / "rgb2dvi.vhd",
     SRC_DIR / "HDMI_Controller.vhd",
+    SRC_DIR / "SSM2603_I2C_Init.vhd",
+    SRC_DIR / "PCM_FIFO.vhd",
+    SRC_DIR / "Chiptune_Synth.vhd",
+    SRC_DIR / "I2S_Transmitter.vhd",
+    SRC_DIR / "Audio_Top.vhd",
     SRC_DIR / "CPU_Top.vhd",
 ]
 
@@ -130,7 +135,45 @@ def compile_sim_firmware(env, src_file="main.c"):
     print(f"[hdmi_sim] Built sim firmware (-DSIM_FAST): imem={imem_words} words, dmem={dmem_words} words")
 
 
-def compile_all(target_entity, env, build_dir, native_res=False, fast_rgb=False):
+FAST_RGB_SKIP = {
+    "SyncAsync.vhd",
+    "SyncAsyncReset.vhd",
+    "ClockGen.vhd",
+    "OutputSERDES.vhd",
+    "DVI_Constants.vhd",
+    "tmds_encoder.vhd",
+    "SSM2603_I2C_Init.vhd",
+    "PCM_FIFO.vhd",
+    "Chiptune_Synth.vhd",
+    "I2S_Transmitter.vhd",
+}
+
+
+def compile_fast_sim(env):
+    fast_c = REPO_ROOT / "tools" / "fast_sim.c"
+    fast_exe = REPO_ROOT / "tools" / "fast_sim.exe"
+    gcc = MSYS_BIN / "gcc.exe" if (MSYS_BIN / "gcc.exe").exists() else shutil.which("gcc", path=env["PATH"])
+    if not gcc:
+        sys.exit("Error: gcc not found.")
+    if fast_exe.exists() and fast_exe.stat().st_mtime >= fast_c.stat().st_mtime:
+        return fast_exe
+    run_cmd(
+        [gcc, "-O3", "-march=native", str(fast_c), "-lgdi32", "-luser32", "-lwinmm", "-o", str(fast_exe)],
+        cwd=REPO_ROOT,
+        env=env,
+    )
+    return fast_exe
+
+
+def _build_signature(files_to_analyze, mon_c, ddr_c, native_res, fast_rgb):
+    parts = [f"native={int(native_res)}", f"fast_rgb={int(fast_rgb)}"]
+    for p in [*UNISIM_FILES, *files_to_analyze, mon_c, ddr_c, Path(__file__)]:
+        st = p.stat()
+        parts.append(f"{p.resolve()}:{st.st_mtime_ns}:{st.st_size}")
+    return "\n".join(parts)
+
+
+def compile_all(target_entity, env, build_dir, native_res=False, fast_rgb=False, force=False):
     build_dir.mkdir(parents=True, exist_ok=True)
     ghdl = MSYS_BIN / "ghdl.exe" if (MSYS_BIN / "ghdl.exe").exists() else shutil.which("ghdl", path=env["PATH"])
     gcc = MSYS_BIN / "gcc.exe" if (MSYS_BIN / "gcc.exe").exists() else shutil.which("gcc", path=env["PATH"])
@@ -147,36 +190,58 @@ def compile_all(target_entity, env, build_dir, native_res=False, fast_rgb=False)
     ddr_c = SIM_DIR / "ddr3_sim.c"
     ddr_o = build_dir / "ddr3_sim.o"
 
-    run_cmd(
-        [gcc, "-O3", "-march=native", "-Wall", "-Wextra", f"-I{sdl_inc}", "-c", mon_c, "-o", mon_o],
-        cwd=build_dir,
-        env=env,
-    )
-    run_cmd(
-        [gcc, "-O3", "-march=native", "-Wall", "-Wextra", "-c", ddr_c, "-o", ddr_o],
-        cwd=build_dir,
-        env=env,
-    )
-
-    ghdl_flags = ["--std=08", "-fsynopsys", "-frelaxed", "-O3", f"--workdir={build_dir}"]
-
-    for f in UNISIM_FILES:
-        run_cmd([ghdl, "-a", *ghdl_flags, "--work=unisim", f], cwd=build_dir, env=env)
-
     overrides = {}
     if native_res:
         overrides["timing_generator.vhd"] = SIM_DIR / "native_res" / "timing_generator.vhd"
     if fast_rgb:
         overrides["clock_gen.vhd"] = SIM_DIR / "fast_rgb" / "clock_gen.vhd"
+        overrides["Framebuffer_RAM.vhd"] = SIM_DIR / "fast_rgb" / "Framebuffer_RAM.vhd"
         overrides["rgb2dvi.vhd"] = SIM_DIR / "fast_rgb" / "rgb2dvi.vhd"
         overrides["tmds_receiver.vhd"] = SIM_DIR / "fast_rgb" / "tmds_receiver.vhd"
+        overrides["Audio_Top.vhd"] = SIM_DIR / "fast_rgb" / "Audio_Top.vhd"
 
-    files_to_analyze = [overrides.get(f.name, f) for f in (RTL_FILES + TB_FILES)]
-
-    for f in files_to_analyze:
-        run_cmd([ghdl, "-a", *ghdl_flags, "--work=work", f], cwd=build_dir, env=env)
+    raw_files = [
+        f for f in (RTL_FILES + TB_FILES)
+        if not (fast_rgb and f.name in FAST_RGB_SKIP)
+    ]
+    files_to_analyze = [overrides.get(f.name, f) for f in raw_files]
 
     exe_path = build_dir / f"{target_entity}.exe"
+    stamp_path = build_dir / ".build_stamp"
+    sig = _build_signature(files_to_analyze, mon_c, ddr_c, native_res, fast_rgb)
+    lib_fresh = (
+        not force
+        and stamp_path.exists()
+        and (build_dir / "work-obj08.cf").exists()
+        and mon_o.exists()
+        and ddr_o.exists()
+        and stamp_path.read_text(encoding="utf-8") == sig
+    )
+
+    if lib_fresh and exe_path.exists():
+        return exe_path
+
+    ghdl_flags = ["--std=08", "-fsynopsys", "-frelaxed", "-O3", f"--workdir={build_dir}"]
+
+    if not lib_fresh:
+        for cf in build_dir.glob("*.cf"):
+            cf.unlink(missing_ok=True)
+        run_cmd(
+            [gcc, "-O3", "-march=native", "-Wall", "-Wextra", f"-I{sdl_inc}", "-c", mon_c, "-o", mon_o],
+            cwd=build_dir,
+            env=env,
+        )
+        run_cmd(
+            [gcc, "-O3", "-march=native", "-Wall", "-Wextra", "-c", ddr_c, "-o", ddr_o],
+            cwd=build_dir,
+            env=env,
+        )
+        for f in UNISIM_FILES:
+            run_cmd([ghdl, "-a", *ghdl_flags, "--work=unisim", f], cwd=build_dir, env=env)
+        for f in files_to_analyze:
+            run_cmd([ghdl, "-a", *ghdl_flags, "--work=work", f], cwd=build_dir, env=env)
+        stamp_path.write_text(sig, encoding="utf-8")
+
     run_cmd(
         [
             ghdl,
@@ -215,6 +280,7 @@ def default_ddr_load_spec():
         (dist_dir / "bad_apple.bin",  0x10800000),
         (dist_dir / "gbc.bin",        0x10A00000),
         (dist_dir / "gameboy.bin",    0x10C00000),
+        (dist_dir / "music.bin",      0x10E00000),
         (dist_dir / "doom.bin",       0x12000000),
         (FW_DIR / "doom" / "doom1.wad", 0x11000000),
         (FW_DIR / "bad_apple" / "bad_apple.bapp", 0x13000000),
@@ -247,8 +313,11 @@ def main():
     parser.add_argument("--fw", type=str, default="main.c", help="Firmware C source to compile when --fast-fw is used (default: main.c).")
     parser.add_argument("--ddr", action="store_true", help="Boot from DDR3 (0x10000000) and preload firmware/gui/dist/* into simulated AXI4 DDR3.")
     parser.add_argument("--ddr-load", type=str, default=None, help="Custom DDR3_SIM_LOAD spec ('file@0x10000000;...'). Implies --ddr.")
-    parser.add_argument("--fast", action="store_true", help="Preset: enables --fast-rgb at 720p (uses root imem.mem/dmem.mem).")
+    parser.add_argument("--fast", action="store_true", help="Preset: enables --fast-rgb in verify/hdmi, or 60 FPS live CPU simulation.")
+    parser.add_argument("--smooth", "--emu", action="store_true", help="Run cpu live mode at full 60 FPS using native fast_sim (with keyboard & audio).")
+    parser.add_argument("--vhdl", action="store_true", help="Force cycle-accurate GHDL VHDL simulation even in --mode live --fast.")
     parser.add_argument("--no-build", action="store_true", help="Skip recompiling if executable already exists.")
+    parser.add_argument("--rebuild", action="store_true", help="Force clean recompilation ignoring cached build stamps.")
     args = parser.parse_args()
 
     native_res = args.native_res
@@ -257,6 +326,36 @@ def main():
     use_ddr = args.ddr or (args.ddr_load is not None)
 
     env = build_env()
+
+    use_smooth = (args.target == "cpu" and args.mode == "live" and not args.vhdl and (args.smooth or args.fast))
+    if args.smooth and args.target != "cpu":
+        sys.exit("Error: --smooth / --emu is only valid for the 'cpu' target (hdmi tests HDMI_Controller RTL).")
+    if args.smooth and args.vhdl:
+        sys.exit("Error: --smooth and --vhdl are mutually exclusive.")
+
+    if use_smooth:
+        fast_exe = compile_fast_sim(env) if not args.no_build else (REPO_ROOT / "tools" / "fast_sim.exe")
+        if not fast_exe.exists():
+            fast_exe = compile_fast_sim(env)
+        sim_cmd = [fast_exe, "--diag"]
+        if fast_fw:
+            compile_sim_firmware(env, src_file=args.fw)
+            sim_cmd.extend(["--imem", str(SIM_FW_DIR / "imem.mem"), "--dmem", str(SIM_FW_DIR / "dmem.mem")])
+        elif args.ddr_load:
+            sim_cmd.extend(["--ddr-load", args.ddr_load])
+        elif not use_ddr and (REPO_ROOT / "imem.mem").exists():
+            sim_cmd.extend(["--imem", str(REPO_ROOT / "imem.mem")])
+            if (REPO_ROOT / "dmem.mem").exists():
+                sim_cmd.extend(["--dmem", str(REPO_ROOT / "dmem.mem")])
+        if args.frames is not None and args.frames > 0:
+            sim_cmd.extend(["--frames", str(args.frames)])
+        if args.out is not None:
+            sim_cmd.extend(["--out", str(Path(args.out).resolve())])
+        print("[hdmi_sim] Launching 60 FPS smooth native CPU simulator (pass --vhdl for GHDL RTL window)...")
+        flags = getattr(subprocess, "HIGH_PRIORITY_CLASS", 0) if sys.platform == "win32" else 0
+        run_cmd(sim_cmd, cwd=REPO_ROOT, env=env, creationflags=flags)
+        return
+
     target_entity = TARGETS[args.target]
 
     if native_res and fast_rgb:
@@ -271,13 +370,16 @@ def main():
     exe_path = build_dir / f"{target_entity}.exe"
 
     if not args.no_build or not exe_path.exists():
-        exe_path = compile_all(target_entity, env, build_dir, native_res=native_res, fast_rgb=fast_rgb)
+        exe_path = compile_all(target_entity, env, build_dir, native_res=native_res, fast_rgb=fast_rgb, force=args.rebuild)
 
     if use_ddr:
         prepare_ddr_boot_imem()
         env["DDR3_SIM_LOAD"] = args.ddr_load if args.ddr_load else default_ddr_load_spec()
     elif fast_fw:
         compile_sim_firmware(env, src_file=args.fw)
+
+    if args.target == "cpu" and args.mode == "live":
+        print("[hdmi_sim] Running GHDL RTL simulation (Tip: add --smooth for 60 FPS native CPU live mode).")
 
     env["HDMI_SIM_MODE"] = args.mode
     if args.frames is not None:

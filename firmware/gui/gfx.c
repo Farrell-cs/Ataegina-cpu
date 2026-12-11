@@ -417,11 +417,40 @@ static void draw_icon_gbc(int x, int y, int w, int h, int dimmed) {
     gfx_fill_rect(x + w - 23, dy + 5, 5, 5, pick(RGB332(0, 5, 1), dimmed));
 }
 
+static void draw_icon_music(int x, int y, int w, int h, int dimmed) {
+    /* Spotify-inspired dark background with green disc & EQ bars */
+    gfx_fill_rect(x, y, w, h, pick(RGB332(0, 0, 0), dimmed));
+
+    int cx = x + w / 2;
+    int cy = y + h / 2 - 4;
+    int r  = (w < h ? w : h) / 3;
+    for (int dy = -r; dy <= r; dy++) {
+        for (int dx = -r; dx <= r; dx++) {
+            if (dx * dx + dy * dy <= r * r) {
+                gfx_put_pixel(cx + dx, cy + dy, pick(RGB332(1, 7, 2), dimmed));
+            }
+        }
+    }
+    /* Three iconic curved-look dark sound arcs inside green disc */
+    gfx_fill_rect(cx - r / 2, cy - 5, r, 2, pick(RGB332(0, 0, 0), dimmed));
+    gfx_fill_rect(cx - (r * 2) / 5, cy - 1, (r * 4) / 5, 2, pick(RGB332(0, 0, 0), dimmed));
+    gfx_fill_rect(cx - r / 3, cy + 3, (r * 2) / 3, 2, pick(RGB332(0, 0, 0), dimmed));
+
+    /* Mini spectrum bars along bottom */
+    const int heights[7] = { 5, 9, 12, 7, 11, 8, 4 };
+    int bx0 = x + w / 2 - 17;
+    int by0 = y + h - 4;
+    for (int i = 0; i < 7; i++) {
+        gfx_fill_rect(bx0 + i * 5, by0 - heights[i], 3, heights[i], pick(RGB332(1, 7, 2), dimmed));
+    }
+}
+
 void gfx_draw_card_icon(int icon_id, int x, int y, int w, int h, int dimmed) {
     switch (icon_id) {
         case ICON_DOOM:       draw_icon_doom(x, y, w, h, dimmed);       break;
         case ICON_GBC:        draw_icon_gbc(x, y, w, h, dimmed);        break;
         case ICON_GAMEBOY:    draw_icon_gameboy(x, y, w, h, dimmed);    break;
+        case ICON_MUSIC:      draw_icon_music(x, y, w, h, dimmed);      break;
         case ICON_BAD_APPLE:  draw_icon_bad_apple(x, y, w, h, dimmed);  break;
         case ICON_RAYCAST:    draw_icon_raycast(x, y, w, h, dimmed);    break;
         case ICON_MANDELBROT: draw_icon_mandelbrot(x, y, w, h, dimmed); break;

@@ -49,6 +49,9 @@ begin
             c2 <= '0';
             cnt2 := 0;
             wait until locked_s = '1';
+        elsif CLKOUT1_DIV = CLKOUT2_DIV then
+            wait for PIX_HALF_FS;
+            c1 <= not c1;
         else
             wait for PIX_HALF_FS;
             c1 <= not c1;
@@ -62,7 +65,7 @@ begin
 
     clk0_o   <= '0';
     clk1_o   <= c1;
-    clk2_o   <= c2;
+    clk2_o   <= c1 when CLKOUT1_DIV = CLKOUT2_DIV else c2;
     locked_o <= locked_s;
 
 end rtl;

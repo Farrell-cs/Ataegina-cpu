@@ -55,3 +55,6 @@ firmware/gbc/*.GB
 firmware/bad_apple/*.elf
 firmware/bad_apple/*.bin
 firmware/bad_apple/*.mp4
+firmware/music/music_pack.bin
+firmware/music/songs/*.flac
+firmware/music/songs/*.wav
