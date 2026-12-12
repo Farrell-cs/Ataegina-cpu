@@ -295,12 +295,14 @@ int main(void) {
         load_file_to_ddr("0:/bad_apple.bin",  0x10800000U, 0x00200000U, NULL);
         load_file_to_ddr("0:/gbc.bin",        0x10A00000U, 0x00200000U, NULL);
         load_file_to_ddr("0:/gameboy.bin",    0x10C00000U, 0x00200000U, NULL);
+        load_file_to_ddr("0:/music.bin",      0x10E00000U, 0x001E0000U, NULL);
         load_file_to_ddr("0:/doom.bin",       0x12000000U, 0x01000000U, NULL);
 
         load_file_to_ddr("0:/doom1.wad",      0x11000000U, 0x01000000U, NULL);
         if (load_file_to_ddr("0:/bad_apple.bapp", 0x19000000U, 0x04000000U, NULL) != 0) {
             load_file_to_ddr("0:/bad_apple_video.bin", 0x19000000U, 0x04000000U, NULL);
         }
+        load_file_to_ddr("0:/music_pack.bin", 0x1D000000U, 0x03000000U, NULL);
 
         /* Load GBC ROM from 0:/gbc/ (or fallback to first ROM in 0:/gb/) at 0x13800000 */
         if (load_first_gbc_rom("0:/gbc", 0x13800000U) != 0) {

@@ -10,6 +10,7 @@
 #define SLOT_BAD_APPLE  0x10800000U
 #define SLOT_GBC        0x10A00000U
 #define SLOT_GAMEBOY    0x10C00000U
+#define SLOT_MUSIC      0x10E00000U
 #define SLOT_DOOM       0x12000000U
 
 /* DDR3 Asset Addresses */
@@ -17,6 +18,7 @@
 #define BAD_APPLE_DATA_ADDR 0x19000000U
 #define GBC_ROM_ADDR        0x13800000U
 #define GB_ROM_ADDR         0x14000000U
+#define MUSIC_PACK_ADDR     0x1D000000U
 
 #define MAGIC_IWAD    0x44415749U /* "IWAD" little-endian */
 #define MAGIC_BAPP    0x42415050U /* BappHeader.magic */
@@ -55,6 +57,14 @@ static const GameEntry GAMES[] = {
         SLOT_GAMEBOY,
         GB_ROM_ADDR + 0x104U,
         MAGIC_GB_LOGO
+    },
+    {
+        "MUSIC PLAYER",
+        "48KHZ STEREO FLAC MIX",
+        ICON_MUSIC,
+        SLOT_MUSIC,
+        0,
+        0
     },
     {
         "BAD APPLE",

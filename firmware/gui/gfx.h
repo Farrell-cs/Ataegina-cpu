@@ -34,6 +34,7 @@ enum {
     ICON_DOOM = 0,
     ICON_GBC,
     ICON_GAMEBOY,
+    ICON_MUSIC,
     ICON_BAD_APPLE,
     ICON_RAYCAST,
     ICON_MANDELBROT,

@@ -23,23 +23,36 @@
 #include <mmsystem.h>
 
 #define DDR3_BASE 0x10000000U
-#define DDR3_SIZE (64U * 1024U * 1024U) /* 0x10000000 - 0x13FFFFFF */
+#define DDR3_SIZE (256U * 1024U * 1024U) /* 0x10000000 - 0x1FFFFFFF (256 MB) */
 
 #define VRAM_BASE 0x80000000U
 #define VRAM_W    320
 #define VRAM_H    180
 #define VRAM_SIZE 65536U
 
-#define MMIO_BUTTONS  0x80010000U
-#define MMIO_TIMER_MS 0x80010004U
+#define MMIO_BUTTONS    0x80010000U
+#define MMIO_TIMER_MS   0x80010004U
+
+#define MMIO_AUDIO_CTRL 0x80020000U
+#define MMIO_AUDIO_STAT 0x80020004U
+#define MMIO_AUDIO_DATA 0x80020008U
+#define MMIO_AUDIO_FLSH 0x8002000CU
 
 /* Shared keyboard mailbox (matches firmware/common/keyboard.h) */
 #define KBD_STATE_ADDR 0x10FF0000U
 #define KBD_EXT_ADDR   0x10FF0008U
 #define KBD_MAGIC      0x4B42U
 
-/* 73.75 MHz / 60 Hz ~= 1.23M instructions per 16.7ms frame */
-#define CYCLES_PER_FRAME_74MHZ 1230000U
+/* 73.728 MHz / 60 Hz = 1,228,800 instructions/frame (exact 800 * 1536 @ 48 kHz) */
+#define CYCLES_PER_FRAME_74MHZ 1228800U
+#define CYCLES_PER_SLICE       307200U
+#define CYCLES_PER_MS          73728U
+#define CYCLES_PER_AUDIO_SAMP  1536U
+
+#define PCM_FIFO_CAP  1024U
+#define HOST_RING_CAP 16384U
+#define WAV_BUFS      12
+#define WAV_FRAMES    240
 
 static uint8_t  g_imem_dmem[8192];
 static uint8_t *g_ddr = NULL;
@@ -48,8 +61,149 @@ static uint32_t g_regs[32];
 static uint32_t g_pc = 0x10000000U;
 static uint32_t g_buttons = 0U;
 static uint32_t g_timer_ms = 0U;
-static uint32_t g_start_ms = 0U;
+static uint32_t g_ms_cyc_acc = 0U;
 static uint32_t g_bgra[VRAM_W * VRAM_H];
+
+static uint32_t g_audio_ctrl = 0U;
+static uint32_t g_pcm_fifo[PCM_FIFO_CAP];
+static uint32_t g_pcm_wr = 0U;
+static uint32_t g_pcm_rd = 0U;
+static uint32_t g_pcm_cnt = 0U;
+static uint32_t g_aud_clk_div = 0U;
+
+static uint32_t g_host_ring[HOST_RING_CAP];
+static uint32_t g_host_wr = 0U;
+static uint32_t g_host_rd = 0U;
+static uint32_t g_host_cnt = 0U;
+static uint64_t g_fifo_underflows = 0ULL;
+static uint64_t g_audio_samples_total = 0ULL;
+static int      g_wav_primed = 0;
+
+static HWAVEOUT g_waveout = NULL;
+static WAVEHDR  g_whdr[WAV_BUFS];
+static uint32_t g_wbuf[WAV_BUFS][WAV_FRAMES];
+static int      g_wbuf_inited = 0;
+
+static uint32_t audio_stat_word(void) {
+    uint32_t st = (g_pcm_cnt & 0x7FFU) << 16;
+    if (g_pcm_cnt >= PCM_FIFO_CAP) st |= (1U << 0);
+    if (g_pcm_cnt == 0U)           st |= (1U << 1);
+    if (g_pcm_cnt < (PCM_FIFO_CAP / 2U)) st |= (1U << 2);
+    return st;
+}
+
+static void audio_fifo_flush(void) {
+    g_pcm_wr = 0U;
+    g_pcm_rd = 0U;
+    g_pcm_cnt = 0U;
+    g_host_wr = 0U;
+    g_host_rd = 0U;
+    g_host_cnt = 0U;
+    g_wav_primed = 0;
+}
+
+static void audio_fifo_push(uint32_t packed) {
+    if (g_pcm_cnt < PCM_FIFO_CAP) {
+        g_pcm_fifo[g_pcm_wr] = packed;
+        g_pcm_wr = (g_pcm_wr + 1U) & (PCM_FIFO_CAP - 1U);
+        g_pcm_cnt++;
+    }
+}
+
+static inline void audio_hw_tick_sample(void) {
+    int pcm_en = ((g_audio_ctrl & (1U << 4)) != 0U) && ((g_audio_ctrl & (1U << 2)) == 0U);
+    if (!pcm_en) {
+        if (g_pcm_cnt > 0U) {
+            g_pcm_rd = (g_pcm_rd + 1U) & (PCM_FIFO_CAP - 1U);
+            g_pcm_cnt--;
+        }
+        return;
+    }
+
+    uint32_t s = 0U;
+    if (g_pcm_cnt > 0U) {
+        s = g_pcm_fifo[g_pcm_rd];
+        g_pcm_rd = (g_pcm_rd + 1U) & (PCM_FIFO_CAP - 1U);
+        g_pcm_cnt--;
+    } else {
+        g_fifo_underflows++;
+    }
+    g_audio_samples_total++;
+
+    if (g_host_cnt >= (HOST_RING_CAP / 2U)) {
+        /* Cap queued latency in turbo/fast-forward mode */
+        g_host_rd = (g_host_rd + 1U) & (HOST_RING_CAP - 1U);
+        g_host_cnt--;
+    }
+    g_host_ring[g_host_wr] = s;
+    g_host_wr = (g_host_wr + 1U) & (HOST_RING_CAP - 1U);
+    g_host_cnt++;
+}
+
+static void audio_waveout_init(void) {
+    WAVEFORMATEX wf = {0};
+    wf.wFormatTag      = WAVE_FORMAT_PCM;
+    wf.nChannels       = 2;
+    wf.nSamplesPerSec  = 48000;
+    wf.wBitsPerSample  = 16;
+    wf.nBlockAlign     = 4;
+    wf.nAvgBytesPerSec = 48000 * 4;
+    if (waveOutOpen(&g_waveout, WAVE_MAPPER, &wf, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) {
+        g_waveout = NULL;
+        return;
+    }
+    for (int i = 0; i < WAV_BUFS; i++) {
+        memset(&g_whdr[i], 0, sizeof(WAVEHDR));
+        g_whdr[i].lpData = (LPSTR)g_wbuf[i];
+        g_whdr[i].dwBufferLength = WAV_FRAMES * 4;
+        waveOutPrepareHeader(g_waveout, &g_whdr[i], sizeof(WAVEHDR));
+        g_whdr[i].dwFlags |= WHDR_DONE;
+    }
+    g_wbuf_inited = 1;
+}
+
+static void audio_waveout_pump(void) {
+    if (!g_waveout || !g_wbuf_inited) {
+        g_host_rd = g_host_wr;
+        g_host_cnt = 0U;
+        return;
+    }
+
+    int in_flight = 0;
+    for (int i = 0; i < WAV_BUFS; i++) {
+        if ((g_whdr[i].dwFlags & WHDR_DONE) == 0U) {
+            in_flight++;
+        }
+    }
+
+    uint32_t min_needed = g_wav_primed ? WAV_FRAMES : (WAV_FRAMES * 2U);
+    if (g_host_cnt < min_needed) {
+        return;
+    }
+
+    for (int i = 0; i < WAV_BUFS && in_flight < 6 && g_host_cnt >= WAV_FRAMES; i++) {
+        if (g_whdr[i].dwFlags & WHDR_DONE) {
+            for (int f = 0; f < WAV_FRAMES; f++) {
+                g_wbuf[i][f] = g_host_ring[g_host_rd];
+                g_host_rd = (g_host_rd + 1U) & (HOST_RING_CAP - 1U);
+                g_host_cnt--;
+            }
+            waveOutWrite(g_waveout, &g_whdr[i], sizeof(WAVEHDR));
+            g_wav_primed = 1;
+            in_flight++;
+        }
+    }
+}
+
+static void audio_waveout_close(void) {
+    if (!g_waveout) return;
+    waveOutReset(g_waveout);
+    for (int i = 0; i < WAV_BUFS; i++) {
+        waveOutUnprepareHeader(g_waveout, &g_whdr[i], sizeof(WAVEHDR));
+    }
+    waveOutClose(g_waveout);
+    g_waveout = NULL;
+}
 
 static int load_bin(const char *path, uint32_t addr) {
     if (addr < DDR3_BASE || addr >= DDR3_BASE + DDR3_SIZE) return 0;
@@ -59,6 +213,28 @@ static int load_bin(const char *path, uint32_t addr) {
     size_t n = fread(g_ddr + off, 1, DDR3_SIZE - off, f);
     fclose(f);
     printf("[fast_sim] Loaded %9zu bytes: %s -> 0x%08X\n", n, path, addr);
+    return 1;
+}
+
+static int load_mem_hex(const char *path, uint32_t offset, uint32_t max_bytes) {
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    char line[128];
+    uint32_t words = 0U;
+    while (fgets(line, sizeof(line), f) && (words * 4U + 4U) <= max_bytes) {
+        char *p = line;
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+        if (*p == '\0' || *p == '#' || *p == '/') continue;
+        uint32_t w = (uint32_t)strtoul(p, NULL, 16);
+        uint32_t pos = offset + words * 4U;
+        g_imem_dmem[pos + 0U] = (uint8_t)(w & 0xFFU);
+        g_imem_dmem[pos + 1U] = (uint8_t)((w >> 8) & 0xFFU);
+        g_imem_dmem[pos + 2U] = (uint8_t)((w >> 16) & 0xFFU);
+        g_imem_dmem[pos + 3U] = (uint8_t)((w >> 24) & 0xFFU);
+        words++;
+    }
+    fclose(f);
+    printf("[fast_sim] Loaded %9u words: %s -> 0x%08X\n", words, path, offset);
     return 1;
 }
 
@@ -85,6 +261,8 @@ static inline uint32_t mem_read32_fast(uint32_t addr) {
     }
     if (addr == MMIO_BUTTONS) return g_buttons;
     if (addr == MMIO_TIMER_MS) return g_timer_ms;
+    if (addr == MMIO_AUDIO_CTRL) return g_audio_ctrl;
+    if (addr == MMIO_AUDIO_STAT) return audio_stat_word();
     return 0U;
 }
 
@@ -116,6 +294,10 @@ static inline uint32_t mem_read(uint32_t addr, int size, int is_signed) {
         v = g_buttons;
     } else if (addr == MMIO_TIMER_MS) {
         v = g_timer_ms;
+    } else if (addr == MMIO_AUDIO_CTRL) {
+        v = g_audio_ctrl;
+    } else if (addr == MMIO_AUDIO_STAT) {
+        v = audio_stat_word();
     }
 
     if (is_signed) {
@@ -148,6 +330,12 @@ static inline void mem_write(uint32_t addr, int size, uint32_t val) {
         for (int i = 0; i < size && off + (uint32_t)i < VRAM_SIZE; i++) {
             g_vram[off + (uint32_t)i] = (uint8_t)(val >> (8 * i));
         }
+    } else if (addr == MMIO_AUDIO_CTRL) {
+        g_audio_ctrl = val & 0x1FU;
+    } else if (addr == MMIO_AUDIO_DATA) {
+        audio_fifo_push(val);
+    } else if (addr == MMIO_AUDIO_FLSH) {
+        if (val & 1U) audio_fifo_flush();
     }
 }
 
@@ -296,6 +484,15 @@ static void step_n(uint32_t n) {
         }
         g_regs[0] = 0U;
         g_pc = next_pc;
+
+        if (++g_aud_clk_div >= CYCLES_PER_AUDIO_SAMP) {
+            g_aud_clk_div = 0U;
+            audio_hw_tick_sample();
+        }
+        if (++g_ms_cyc_acc >= CYCLES_PER_MS) {
+            g_ms_cyc_acc = 0U;
+            g_timer_ms++;
+        }
     }
 }
 
@@ -363,20 +560,39 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 int main(int argc, char **argv) {
     const char *gbc_override = NULL;
     int turbo = 0;
+    int diag = 0;
     int headless_frames = 0;
     const char *out_bmp = NULL;
+    const char *ddr_load_spec = NULL;
+    const char *imem_path = NULL;
+    const char *dmem_path = NULL;
+    int entry_set = 0;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--gbc") == 0 && i + 1 < argc) gbc_override = argv[++i];
-        else if (strcmp(argv[i], "--entry") == 0 && i + 1 < argc) g_pc = (uint32_t)strtoul(argv[++i], NULL, 0);
+        else if (strcmp(argv[i], "--entry") == 0 && i + 1 < argc) { g_pc = (uint32_t)strtoul(argv[++i], NULL, 0); entry_set = 1; }
         else if (strcmp(argv[i], "--turbo") == 0) turbo = 1;
+        else if (strcmp(argv[i], "--diag") == 0) diag = 1;
+        else if (strcmp(argv[i], "--ddr-load") == 0 && i + 1 < argc) ddr_load_spec = argv[++i];
+        else if (strcmp(argv[i], "--imem") == 0 && i + 1 < argc) imem_path = argv[++i];
+        else if (strcmp(argv[i], "--dmem") == 0 && i + 1 < argc) dmem_path = argv[++i];
         else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) headless_frames = atoi(argv[++i]);
         else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_bmp = argv[++i];
     }
+    if (imem_path) {
+        if (!load_mem_hex(imem_path, 0x0000U, 4096U)) {
+            fprintf(stderr, "Error: failed to load IMEM from %s\n", imem_path);
+            return 1;
+        }
+        if (!entry_set) g_pc = 0x00000000U;
+    }
+    if (dmem_path) {
+        load_mem_hex(dmem_path, 0x1000U, 4096U);
+    }
 
-    g_ddr = (uint8_t *)calloc(DDR3_SIZE, 1);
+    g_ddr = (uint8_t *)VirtualAlloc(NULL, DDR3_SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     if (!g_ddr) {
-        fprintf(stderr, "Failed to allocate 64 MB simulated DDR3\n");
+        fprintf(stderr, "Failed to allocate 256 MB simulated DDR3\n");
         return 1;
     }
 
@@ -389,21 +605,56 @@ int main(int argc, char **argv) {
     load_bin("firmware/gui/dist/mandelbrot.bin", 0x10600000U);
     load_bin("firmware/gui/dist/bad_apple.bin",  0x10800000U);
     load_bin("firmware/gui/dist/gbc.bin",        0x10A00000U);
+    load_bin("firmware/gui/dist/gameboy.bin",    0x10C00000U);
+    load_bin("firmware/gui/dist/music.bin",      0x10E00000U);
     load_bin("firmware/gui/dist/doom.bin",       0x12000000U);
     load_bin("firmware/doom/doom1.wad",          0x11000000U);
-    load_bin("firmware/bad_apple/bad_apple.bapp",0x13000000U);
+    load_bin("firmware/bad_apple/bad_apple.bapp",0x19000000U);
+    load_bin("firmware/music/music_pack.bin",    0x1D000000U);
 
     if (gbc_override) {
         load_bin(gbc_override, 0x13800000U);
     } else if (!load_first_matching("firmware/gbc/*.gbc", "firmware/gbc", 0x13800000U)) {
         load_first_matching("firmware/gbc/*.gb", "firmware/gbc", 0x13800000U);
     }
+    load_first_matching("firmware/gameboy/*.gb", "firmware/gameboy", 0x14000000U);
+
+    if (ddr_load_spec && ddr_load_spec[0] != '\0') {
+        char *buf = _strdup(ddr_load_spec);
+        if (buf) {
+            char *tok = strtok(buf, ";");
+            while (tok) {
+                char *at = strrchr(tok, '@');
+                if (at) {
+                    *at = '\0';
+                    uint32_t addr = (uint32_t)strtoul(at + 1, NULL, 0);
+                    load_bin(tok, addr);
+                }
+                tok = strtok(NULL, ";");
+            }
+            free(buf);
+        }
+    }
 
     if (headless_frames > 0) {
+        LARGE_INTEGER freq, t0, t1;
+        QueryPerformanceFrequency(&freq);
+        QueryPerformanceCounter(&t0);
         for (int f = 0; f < headless_frames; f++) {
-            g_timer_ms = (uint32_t)(f * 17);
             *(uint32_t *)(g_ddr + (KBD_STATE_ADDR - DDR3_BASE)) = ((uint32_t)KBD_MAGIC << 16);
             step_n(CYCLES_PER_FRAME_74MHZ);
+            g_host_rd = g_host_wr;
+            g_host_cnt = 0U;
+        }
+        QueryPerformanceCounter(&t1);
+        if (diag) {
+            double sec = (freq.QuadPart > 0) ? ((double)(t1.QuadPart - t0.QuadPart) / (double)freq.QuadPart) : 0.0;
+            double fps = (sec > 0.0) ? ((double)headless_frames / sec) : 0.0;
+            printf("[fast_sim] Headless %d frames in %.3f s (%.1f max FPS), audio_samples=%llu, fifo_underflows=%llu, fifo_cnt=%u\n",
+                   headless_frames, sec, fps,
+                   (unsigned long long)g_audio_samples_total,
+                   (unsigned long long)g_fifo_underflows,
+                   (unsigned)g_pcm_cnt);
         }
         if (out_bmp) {
             FILE *fp = fopen(out_bmp, "wb");
@@ -439,7 +690,7 @@ int main(int argc, char **argv) {
     }
 
     timeBeginPeriod(1);
-    g_start_ms = timeGetTime();
+    audio_waveout_init();
 
     WNDCLASSA wc = {0};
     wc.lpfnWndProc = wnd_proc;
@@ -467,7 +718,11 @@ int main(int argc, char **argv) {
     bmi.bmiHeader.biCompression = BI_RGB;
 
     HDC hdc = GetDC(hwnd);
-    DWORD next_ms = timeGetTime();
+    LARGE_INTEGER qpc_freq, next_qpc;
+    QueryPerformanceFrequency(&qpc_freq);
+    QueryPerformanceCounter(&next_qpc);
+    LONGLONG frame_ticks = qpc_freq.QuadPart / 60LL;
+    uint32_t frame_num = 0;
 
     while (g_running) {
         MSG msg;
@@ -484,8 +739,11 @@ int main(int argc, char **argv) {
             g_buttons = 0U;
         }
 
-        g_timer_ms = timeGetTime() - g_start_ms;
-        step_n(turbo ? (CYCLES_PER_FRAME_74MHZ * 2U) : CYCLES_PER_FRAME_74MHZ);
+        uint32_t slice_cyc = turbo ? (CYCLES_PER_SLICE * 2U) : CYCLES_PER_SLICE;
+        for (int s = 0; s < 4; s++) {
+            step_n(slice_cyc);
+            audio_waveout_pump();
+        }
 
         vram_to_bgra();
         RECT cr;
@@ -495,16 +753,40 @@ int main(int argc, char **argv) {
             0, 0, VRAM_W, VRAM_H,
             g_bgra, &bmi, DIB_RGB_COLORS, SRCCOPY
         );
+        audio_waveout_pump();
+        frame_num++;
 
-        next_ms += 16;
-        DWORD cur = timeGetTime();
-        if ((int32_t)(next_ms - cur) > 1) {
-            Sleep(next_ms - cur);
-        } else if ((int32_t)(cur - next_ms) > 60) {
-            next_ms = cur;
+        if (diag && (frame_num % 120U) == 0U) {
+            printf("[fast_sim] frame=%u fifo=%u host_ring=%u underflows=%llu\n",
+                   frame_num, (unsigned)g_pcm_cnt, (unsigned)g_host_cnt,
+                   (unsigned long long)g_fifo_underflows);
+            fflush(stdout);
+        }
+
+        next_qpc.QuadPart += frame_ticks;
+        LARGE_INTEGER now_qpc;
+        QueryPerformanceCounter(&now_qpc);
+        LONGLONG rem = next_qpc.QuadPart - now_qpc.QuadPart;
+        if (rem > 0) {
+            DWORD rem_ms = (DWORD)((rem * 1000LL) / qpc_freq.QuadPart);
+            if (rem_ms > 2U) {
+                Sleep(rem_ms - 1U);
+            }
+            do {
+                QueryPerformanceCounter(&now_qpc);
+            } while (now_qpc.QuadPart < next_qpc.QuadPart);
+        } else if ((-rem) > (frame_ticks * 4LL)) {
+            next_qpc = now_qpc;
         }
     }
 
+    if (diag) {
+        printf("[fast_sim] Exit after %u frames: audio_samples=%llu, fifo_underflows=%llu\n",
+               frame_num, (unsigned long long)g_audio_samples_total,
+               (unsigned long long)g_fifo_underflows);
+    }
+
+    audio_waveout_close();
     ReleaseDC(hwnd, hdc);
     timeEndPeriod(1);
     return 0;
